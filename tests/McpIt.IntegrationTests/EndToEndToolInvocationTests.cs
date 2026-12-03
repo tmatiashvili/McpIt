@@ -50,6 +50,16 @@ public class EndToEndToolInvocationTests : IClassFixture<WebApplicationFactory<P
     }
 
     [Fact]
+    public async Task Controller_route_token_is_expanded_in_the_loopback_path()
+    {
+        // CatalogueController uses [Route("api/[controller]")]. The tool must loop back to
+        // GET /api/Catalogue/countries/3, not /api/%5Bcontroller%5D/countries/3 (a 404).
+        var result = await InvokeTool("getCountry", id: 3);
+
+        Assert.Contains("Georgia", result);
+    }
+
+    [Fact]
     public async Task Output_shaping_trims_the_tool_response_to_the_declared_fields()
     {
         // getOrderTracking has [McpToolOutput(Fields = id,status,trackingNumber)]. The REST

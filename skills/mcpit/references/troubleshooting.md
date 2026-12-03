@@ -36,6 +36,8 @@ JwtBearer claim mapping renamed `scp` (`MapInboundClaims = false`).
 
 ## Tool call returns 404
 
+- The loopback URL contains `%5Bcontroller%5D` (a `[controller]`/`[action]`/`[area]` route
+  token). McpIt 1.5.0 and earlier did not expand these; upgrade to 1.5.1+.
 - Versioned route without a resolvable version (also `MCPGEN003`).
 - A `MapGroup` prefix the generator could not resolve (not a string literal), so the loopback
   path is missing it. Use literals in `MapGroup` too.

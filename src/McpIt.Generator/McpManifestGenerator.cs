@@ -119,8 +119,8 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         // empty strings (documented limitation above).
         // -----------------------------------------------------------------------
         var (httpVerb, methodRoute) = GetVerbAndRoute(method);
-        var classRoute = GetClassRoute(method.ContainingType);
-        var route = CombineRoutes(classRoute, methodRoute);
+        var classRoute = RouteTokens.GetClassRoute(method.ContainingType);
+        var route = RouteTokens.Expand(CombineRoutes(classRoute, methodRoute), method);
 
         // Collect parameter surface, mirroring ModelBuilder's CancellationToken filter.
         var paramEntries = new List<ManifestParamEntry>();
@@ -160,15 +160,6 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         // No verb attribute found: empty strings indicate undetermined verb/route
         // (common for minimal-API handlers; documented limitation).
         return (string.Empty, string.Empty);
-    }
-
-    private static string GetClassRoute(INamedTypeSymbol type)
-    {
-        var routeAttr = type.GetAttributes().FirstOrDefault(a =>
-            a.AttributeClass?.ToDisplayString() == RouteAttributeFqn);
-        if (routeAttr is { ConstructorArguments.Length: > 0 })
-            return routeAttr.ConstructorArguments[0].Value as string ?? string.Empty;
-        return string.Empty;
     }
 
     // Mirrors ModelBuilder.CombineRoutes exactly (that method is internal to ModelBuilder;

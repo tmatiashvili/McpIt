@@ -63,8 +63,12 @@ public static class ModelBuilder
         var allowDestructive = actionAllowDestructive || classAllowDestructive;
 
         var (httpMethod, methodRoute) = GetVerbAndRoute(method);
-        var classRoute = GetClassRoute(method.ContainingType);
+        var classRoute = RouteTokens.GetClassRoute(method.ContainingType);
         var route = CombineRoutes(classRoute, methodRoute);
+
+        // Expand MVC route tokens ([controller], [action], [area]) so the loopback path matches
+        // the URL MVC actually registers; otherwise the call 404s on the literal "[controller]".
+        route = RouteTokens.Expand(route, method);
 
         // Resolve URL-segment API versioning so {version:apiVersion} becomes a concrete
         // segment per endpoint, otherwise the loopback call 404s on the literal token.
@@ -302,15 +306,6 @@ public static class ModelBuilder
     private static AttributeData? GetClassMcpAttribute(INamedTypeSymbol type) =>
         type.GetAttributes().FirstOrDefault(a =>
             a.AttributeClass?.ToDisplayString() == "McpIt.McpToolAttribute");
-
-    private static string GetClassRoute(INamedTypeSymbol type)
-    {
-        var routeAttr = type.GetAttributes().FirstOrDefault(a =>
-            a.AttributeClass?.ToDisplayString() == "Microsoft.AspNetCore.Mvc.RouteAttribute");
-        if (routeAttr is { ConstructorArguments.Length: > 0 })
-            return routeAttr.ConstructorArguments[0].Value as string ?? string.Empty;
-        return string.Empty;
-    }
 
     // Internal so McpToolGenerator can reuse it for MapGroup prefix assembly.
     internal static string CombineRoutes(string prefix, string suffix)

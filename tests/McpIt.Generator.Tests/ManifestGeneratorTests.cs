@@ -714,4 +714,56 @@ public class ManifestGeneratorTests
         // Combined route must appear in the JSON constant.
         Assert.Contains("api/products/{productId}", generatedSource);
     }
+
+    [Fact]
+    public void Controller_and_action_tokens_are_expanded_in_manifest_route()
+    {
+        const string source = """
+            using McpIt;
+            using Microsoft.AspNetCore.Mvc;
+
+            namespace Demo;
+
+            [Route("api/[controller]/[action]")]
+            public class CatalogueController : ControllerBase
+            {
+                /// <summary>Lists the supported countries.</summary>
+                [HttpGet]
+                [McpTool(Name = "getCountries")]
+                public string GetCountries() => "[]";
+            }
+            """;
+
+        var generatedSource = RunManifest(source).AllGeneratedSource;
+
+        Assert.Contains("api/Catalogue/GetCountries", generatedSource);
+        Assert.DoesNotContain("[controller]", generatedSource);
+        Assert.DoesNotContain("[action]", generatedSource);
+    }
+
+    [Fact]
+    public void Renaming_a_controller_with_controller_token_changes_aggregate_hash()
+    {
+        const string template = """
+            using McpIt;
+            using Microsoft.AspNetCore.Mvc;
+
+            namespace Demo;
+
+            [Route("api/[controller]")]
+            public class NAMEController : ControllerBase
+            {
+                /// <summary>Lists the supported countries.</summary>
+                [HttpGet("countries")]
+                [McpTool(Name = "getCountries")]
+                public string Countries() => "[]";
+            }
+            """;
+
+        var before = ExtractAggregateHash(RunManifest(template.Replace("NAME", "Catalogue")).AllGeneratedSource);
+        var after = ExtractAggregateHash(RunManifest(template.Replace("NAME", "Catalog")).AllGeneratedSource);
+
+        Assert.NotEqual(string.Empty, before);
+        Assert.NotEqual(before, after);
+    }
 }

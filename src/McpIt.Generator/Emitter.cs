@@ -22,6 +22,7 @@ public static class Emitter
         var readOnly = model.ReadOnly ? "true" : "false";
         var destructive = model.Destructive ? "true" : "false";
         var idempotent = model.Idempotent ? "true" : "false";
+        var openWorld = model.OpenWorld ? "true" : "false";
 
         var methodBody = BuildMethodBody(model, routeBuild, queryBuild, bodyObjectBuild, bodyTypeBuild);
 
@@ -44,7 +45,7 @@ public static class Emitter
             [global::ModelContextProtocol.Server.McpServerToolType]
             public static class {{model.GeneratedClassName}}
             {
-                [global::ModelContextProtocol.Server.McpServerTool(Name = "{{model.ToolName}}", Title = "{{title}}", ReadOnly = {{readOnly}}, Destructive = {{destructive}}, Idempotent = {{idempotent}}, OpenWorld = false{{structuredOutput}})]
+                [global::ModelContextProtocol.Server.McpServerTool(Name = "{{model.ToolName}}", Title = "{{title}}", ReadOnly = {{readOnly}}, Destructive = {{destructive}}, Idempotent = {{idempotent}}, OpenWorld = {{openWorld}}{{structuredOutput}})]
                 [global::System.ComponentModel.Description("{{description}}")]
                 {{methodBody}}{{FormEmitter.ModelClasses(model)}}
             }

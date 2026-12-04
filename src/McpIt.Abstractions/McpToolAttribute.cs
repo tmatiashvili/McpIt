@@ -131,4 +131,56 @@ public sealed class McpToolAttribute : Attribute
     /// </para>
     /// </summary>
     public bool AlwaysListed { get; set; }
+    /// <summary>
+    /// Marks the tool as read-only, whatever its HTTP verb: for endpoints that use POST to
+    /// read, such as searches with a large filter body, price calculations or previews. When set to
+    /// <c>true</c> the tool lists <c>readOnlyHint: true</c> and <c>destructiveHint: false</c>, is
+    /// idempotent unless <see cref="Idempotent"/> is set, and gets no MCPGEN002 warning. When set to
+    /// <c>false</c> the tool lists <c>readOnlyHint: false</c>; the other hints keep their HTTP-verb values.
+    /// When not set, a GET or HEAD tool is read-only and any other verb is not.
+    /// <para>
+    /// Combining <c>ReadOnly = true</c> with <c>AllowDestructive = true</c> or <c>Destructive = true</c>
+    /// on the same attribute is a build error (MCPGEN009).
+    /// </para>
+    /// <para>
+    /// On a controller <b>class</b> this acts as a default for its actions; an action that sets it
+    /// explicitly wins. Not part of the manifest hash.
+    /// </para>
+    /// </summary>
+    public bool ReadOnly { get; set; }
+
+    /// <summary>
+    /// Overrides the tool's <c>destructiveHint</c>, which otherwise comes from the HTTP verb (POST, PUT,
+    /// PATCH and DELETE are destructive). Set <c>false</c> for a write that only adds, such as creating
+    /// a draft: the tool stays not read-only and gets no MCPGEN002 warning. Set <c>true</c> for an
+    /// endpoint that changes or removes data behind a GET: the tool is then not read-only, and
+    /// MCPGEN002 asks for <see cref="AllowDestructive"/>.
+    /// <para>
+    /// On a controller <b>class</b> this acts as a default for its actions; an action that sets it
+    /// explicitly wins, and an action-level <see cref="ReadOnly"/> = <c>true</c> wins over a class-level
+    /// <c>Destructive = true</c>. Not part of the manifest hash.
+    /// </para>
+    /// </summary>
+    public bool Destructive { get; set; }
+
+    /// <summary>
+    /// Overrides the tool's <c>idempotentHint</c>, which otherwise comes from the HTTP verb (GET, HEAD,
+    /// PUT and DELETE are idempotent) or is <c>true</c> when <see cref="ReadOnly"/> is <c>true</c>.
+    /// <para>
+    /// On a controller <b>class</b> this acts as a default for its actions; an action that sets it
+    /// explicitly wins. A value set at either level wins over the one <see cref="ReadOnly"/> implies.
+    /// Not part of the manifest hash.
+    /// </para>
+    /// </summary>
+    public bool Idempotent { get; set; }
+
+    /// <summary>
+    /// Sets the tool's <c>openWorldHint</c>: <c>true</c> when the tool reaches systems outside the
+    /// server's own data, such as an external supplier or the internet. Defaults to <c>false</c>.
+    /// <para>
+    /// On a controller <b>class</b> this acts as a default for its actions; an action that sets it
+    /// explicitly wins. Not part of the manifest hash.
+    /// </para>
+    /// </summary>
+    public bool OpenWorld { get; set; }
 }

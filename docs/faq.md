@@ -1,6 +1,6 @@
 # McpIt FAQ
 
-Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.8.2 (current NuGet release) unless marked otherwise.
+Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.9.0 (current NuGet release) unless marked otherwise.
 
 - Package: [`McpIt` on NuGet](https://www.nuget.org/packages/McpIt)
 - Source: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
@@ -109,7 +109,7 @@ It is already there: `McpIt` depends on `ModelContextProtocol.AspNetCore` (1.4.0
 
 ### What exactly does the source generator produce?
 
-For each `[McpTool]` endpoint, a static class marked `[McpServerToolType]` with a method marked `[McpServerTool(Name, Title, ReadOnly, Destructive, Idempotent, OpenWorld = false)]`. Its parameters mirror the endpoint's route, query and body parameters, with `[Description]` and DataAnnotations copied over. A parameter ASP.NET Core treats as optional (a default value, a nullable type, or a reference type in a `#nullable disable` context) keeps its default, or gets `= null`, so it is not in the schema's `required` list and the agent can leave it out. It also emits `McpIt.Generated.McpItManifest` (tool names, a JSON manifest and an aggregate SHA-256 hash) and, from 1.5.0, `McpIt.Generated.McpItToolCatalog` (an `internal` build-time list of tool descriptors).
+For each `[McpTool]` endpoint, a static class marked `[McpServerToolType]` with a method marked `[McpServerTool(Name, Title, ReadOnly, Destructive, Idempotent, OpenWorld)]` (the hints come from the HTTP verb or the `[McpTool]` overrides; `OpenWorld` is `false` unless set). Its parameters mirror the endpoint's route, query and body parameters, with `[Description]` and DataAnnotations copied over. A parameter ASP.NET Core treats as optional (a default value, a nullable type, or a reference type in a `#nullable disable` context) keeps its default, or gets `= null`, so it is not in the schema's `required` list and the agent can leave it out. It also emits `McpIt.Generated.McpItManifest` (tool names, a JSON manifest and an aggregate SHA-256 hash) and, from 1.5.0, `McpIt.Generated.McpItToolCatalog` (an `internal` build-time list of tool descriptors).
 
 ### Does McpIt need an OpenAPI or Swagger document?
 
@@ -138,6 +138,10 @@ No. Only endpoints marked `[McpTool]` become tools.
 ### How do I avoid exposing a destructive endpoint by accident?
 
 POST, PUT, PATCH and DELETE endpoints are marked destructive in the MCP tool annotations, and the build emits warning `MCPGEN002` until you acknowledge the endpoint with `[McpTool(AllowDestructive = true)]`. GET is marked read-only and idempotent.
+
+### My POST search is labelled destructive. How do I mark it read-only?
+
+Set `[McpTool(ReadOnly = true)]` (1.9.0+, [#36](https://github.com/tmatiashvili/McpIt/issues/36)). The tool becomes `readOnlyHint: true`, `destructiveHint: false` and `idempotentHint: true` (unless you set `Idempotent`), and `MCPGEN002` is not reported. Use it for POST endpoints that only read: searches, price calculations, previews, lookups by a list of ids. For a write that only adds (creating a draft), set `Destructive = false` instead. `Idempotent` and `OpenWorld` set those hints too. On a controller class these properties are defaults for its actions. `ReadOnly = true` together with `AllowDestructive = true` or `Destructive = true` on the same attribute is build error `MCPGEN009`. The hints are not part of the manifest hash.
 
 ### My API requires a Bearer token or an API key. How do agents authenticate?
 

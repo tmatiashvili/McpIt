@@ -291,4 +291,58 @@ public class LambdaHandlerTests
         Assert.Contains("MinApi_GET_items_AppHost_Tool", result.AllGeneratedSource);
         Assert.Contains("MinApi_GET_items_id_AppHost_Tool", result.AllGeneratedSource);
     }
+    // -------------------------------------------------------------------------
+    // #36: explicit safety hints read from the lambda's attribute syntax
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void DelegateLambda_Post_ReadOnly_is_emitted_without_MCPGEN002()
+    {
+        var src = Wrap("""app.MapPost("/search", [McpTool(ReadOnly = true)] (int page) => "ok");""");
+
+        var result = GeneratorTestHarness.Run(src);
+
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false", result.AllGeneratedSource);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN002");
+        Assert.DoesNotContain(result.CompilationDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void DelegateLambda_explicit_overrides_are_emitted()
+    {
+        var src = Wrap("""
+            app.MapPost("/drafts", [McpTool(Destructive = false, Idempotent = true, OpenWorld = true)] (int id) => "ok");
+            app.MapGet("/rates", [McpTool(ReadOnly = true, Idempotent = false)] (int id) => "ok");
+            """);
+
+        var result = GeneratorTestHarness.Run(src);
+
+        Assert.Contains("ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true", result.AllGeneratedSource);
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = false, OpenWorld = false", result.AllGeneratedSource);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN002");
+    }
+
+    [Fact]
+    public void DelegateLambda_Get_Destructive_true_warns_MCPGEN002()
+    {
+        var src = Wrap("""app.MapGet("/purge", [McpTool(Destructive = true)] (int id) => "ok");""");
+
+        var result = GeneratorTestHarness.Run(src);
+
+        Assert.Contains("ReadOnly = false, Destructive = true, Idempotent = true", result.AllGeneratedSource);
+        Assert.Contains(result.Diagnostics, d => d.Id == "MCPGEN002");
+    }
+
+    [Theory]
+    [InlineData("ReadOnly = true, AllowDestructive = true")]
+    [InlineData("ReadOnly = true, Destructive = true")]
+    public void DelegateLambda_conflicting_hints_report_MCPGEN009(string args)
+    {
+        var src = Wrap($$"""app.MapPost("/search", [McpTool({{args}})] (int page) => "ok");""");
+
+        var result = GeneratorTestHarness.Run(src);
+
+        var d = Assert.Single(result.Diagnostics, x => x.Id == "MCPGEN009");
+        Assert.Equal(DiagnosticSeverity.Error, d.Severity);
+    }
 }

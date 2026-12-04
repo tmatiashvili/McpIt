@@ -5,17 +5,27 @@
 | Id | Meaning | Fix |
 |---|---|---|
 | `MCPGEN001` | Tool has no description. | Add a `<summary>` and enable `<GenerateDocumentationFile>true</GenerateDocumentationFile>`. For lambdas, use `[Description]`. |
-| `MCPGEN002` | Destructive verb (POST/PUT/PATCH/DELETE) exposed without acknowledgement. | Confirm with the user, then `[McpTool(AllowDestructive = true)]`; or remove `[McpTool]`. |
+| `MCPGEN002` | Destructive verb (POST/PUT/PATCH/DELETE) exposed without acknowledgement. | If the endpoint only reads (a POST search, quote, preview), set `ReadOnly = true` (1.9.0+); if it only adds (creates a draft), `Destructive = false`. Otherwise confirm with the user, then `[McpTool(AllowDestructive = true)]`; or remove `[McpTool]`. |
 | `MCPGEN003` | Route has `{version:apiVersion}` but no version could be resolved. | Add `[ApiVersion]` on the controller or `[MapToApiVersion]` / `[ApiVersion]` on the action. |
 | `MCPGEN004` (info, 1.5.0+) | Description is under four words or only repeats the name/title. | Describe what the tool does and when to use it. |
 | `MCPGEN005` (info, 1.5.0+) | A parameter has no description. | Add `<param name="...">`. |
 | `MCPGEN006` | `[McpToolBody]` on an action that already has a body parameter; the attribute is ignored. | Remove `[McpToolBody]` or the `[FromBody]`/complex parameter. |
 | `MCPGEN007` (info) | A POST/PUT/PATCH tool sends no request body. Not reported for a minimal-API handler that cannot read the body (no `HttpContext`/`HttpRequest`/`Stream`/`PipeReader`/`IHttpContextAccessor` parameter) or for an `IFormCollection` reader (#33). | If the action reads `Request.Body` itself, add `[McpToolBody(typeof(T))]`; otherwise ignore. An `IFormCollection` action gets nothing from `[McpToolBody]`: bind a `[FromForm]` model instead. |
 | `MCPGEN008` (info) | A GET/DELETE tool sends a parameter as a JSON body because the endpoint infers the body for it: an unattributed collection or object on an `[ApiController]` action (proxies and clients often drop a GET body), or `List<T>`/an object on a minimal-API GET/DELETE handler (ASP.NET Core rejects it when it builds the endpoint, unless the type is a registered DI service). | Add `[FromQuery]` to send it in the query string, or `[FromBody]` to keep the body. If it is a DI service, add `[FromServices]`. |
+| `MCPGEN009` (error, 1.9.0+) | One `[McpTool]` sets `ReadOnly = true` together with `AllowDestructive = true` or `Destructive = true`. | Keep one: `ReadOnly = true` for a read, `AllowDestructive = true` for a destructive write. A class-level `AllowDestructive = true` with an action-level `ReadOnly = true` is fine. |
 
 Enabling `GenerateDocumentationFile` can surface CS1591 warnings for public members without XML
 docs. If the project treats warnings as errors, add `<NoWarn>$(NoWarn);CS1591</NoWarn>` rather
 than skipping the docs.
+
+## A POST search or calculation is labelled destructive
+
+Safety hints come from the HTTP verb, so every POST tool is `destructiveHint: true` and clients
+that trust the hint block or prompt on it. Since 1.9.0, mark a POST that only reads with
+`[McpTool(ReadOnly = true)]` (read-only, not destructive, idempotent; no `MCPGEN002`) and drop its
+`AllowDestructive = true`, or the build fails with `MCPGEN009`. For a write that only adds, use
+`Destructive = false`. On a controller full of POST reads, put `ReadOnly = true` on the class and
+`Destructive = true, AllowDestructive = true` on the real writes (an action's explicit value wins).
 
 ## Tools do not appear in `tools/list`
 

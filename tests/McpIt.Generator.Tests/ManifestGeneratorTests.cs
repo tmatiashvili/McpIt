@@ -860,4 +860,32 @@ public class ManifestGeneratorTests
         Assert.Equal("1", ParameterCount(form));
         Assert.NotEqual(ExtractAggregateHash(body), ExtractAggregateHash(form));
     }
+    // #36: safety hints are not part of the fingerprint; marking a tool read-only must not look
+    // like a contract change.
+    [Fact]
+    public void Changing_safety_hints_does_not_change_the_aggregate_hash()
+    {
+        static string Source(string mcpTool) => $$"""
+            using McpIt;
+            using Microsoft.AspNetCore.Mvc;
+
+            namespace Demo;
+
+            [Route("orders")]
+            public class OrdersController : ControllerBase
+            {
+                /// <summary>Searches orders.</summary>
+                [HttpPost("search")]
+                {{mcpTool}}
+                public string Search(int page) => "{}";
+            }
+            """;
+
+        var plain = ExtractAggregateHash(RunManifest(Source("[McpTool]")).AllGeneratedSource);
+        var hinted = ExtractAggregateHash(RunManifest(
+            Source("[McpTool(ReadOnly = true, Idempotent = false, OpenWorld = true, Destructive = false)]")).AllGeneratedSource);
+
+        Assert.NotEmpty(plain);
+        Assert.Equal(plain, hinted);
+    }
 }

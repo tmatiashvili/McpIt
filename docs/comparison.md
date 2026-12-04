@@ -73,7 +73,7 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 | Keeps tool in sync with the endpoint | Manual | Regenerated on every build |
 | Input schema | From the tool method's parameters | From the endpoint's route, query and body parameters, plus DataAnnotations |
 | Descriptions | `[Description]` on the tool method | XML `<summary>` / `<param>` or `[Description]` on the endpoint |
-| Safety annotations | Set by hand | Derived from the HTTP verb; destructive endpoints need `AllowDestructive = true` |
+| Safety annotations | Set by hand | Derived from the HTTP verb, overridable per tool (`ReadOnly`, `Destructive`, `Idempotent`, `OpenWorld`); destructive endpoints need `AllowDestructive = true` |
 | Execution | Your tool method's code | Loopback HTTP call into your endpoint (full pipeline) |
 | Response shaping | Your code | `[McpToolOutput(Fields, MaxItems, MaxLength)]` |
 | Auth to protected endpoints | Your code | `ForwardAuthorization`, `ForwardedHeaders`, `ForwardClientAddress`, `RequiredScope` |

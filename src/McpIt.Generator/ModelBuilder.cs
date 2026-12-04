@@ -84,7 +84,9 @@ public static class ModelBuilder
 
         var description = GetXmlSummary(method) ?? GetDescriptionAttribute(method);
 
-        var (readOnly, destructive, idempotent) = DeriveSafety(httpMethod);
+        var classSafety = SafetyHints.Read(classMcpAttr);
+        var actionSafety = SafetyHints.Read(mcpAttr);
+        var (readOnly, destructive, idempotent, openWorld) = SafetyHints.Resolve(httpMethod, classSafety, actionSafety);
 
         var (outputMaxLength, outputFields, outputMaxItems) = GetOutputShaping(method);
 
@@ -157,7 +159,9 @@ public static class ModelBuilder
             TimeoutSeconds: ResolveTimeoutSeconds(mcpAttr, classMcpAttr),
             AlwaysListed: ReadAlwaysListed(mcpAttr, classMcpAttr),
             Kind: endpointKind,
-            CanUseToolBody: ParameterClassifier.CanUseToolBody(method.Parameters, endpointKind));
+            CanUseToolBody: ParameterClassifier.CanUseToolBody(method.Parameters, endpointKind),
+            OpenWorld: openWorld,
+            SafetyConflict: SafetyHints.Conflict(classSafety, actionSafety));
     }
 
     // [McpTool(AlwaysListed)] (#28): an explicit action value wins over the class default.
@@ -272,17 +276,6 @@ public static class ModelBuilder
         // Fallback if the symbol cannot be resolved from the compilation.
         return type.ToDisplayString() == "System.Threading.CancellationToken";
     }
-
-    private static (bool ReadOnly, bool Destructive, bool Idempotent) DeriveSafety(string verb) => verb switch
-    {
-        "GET" => (true, false, true),
-        "HEAD" => (true, false, true),
-        "POST" => (false, true, false),
-        "PUT" => (false, true, true),
-        "PATCH" => (false, true, false),
-        "DELETE" => (false, true, true),
-        _ => (false, false, false),
-    };
 
     private static (int? MaxLength, string[] Fields, int? MaxItems) GetOutputShaping(IMethodSymbol method)
     {
@@ -606,7 +599,14 @@ public static class ModelBuilder
             ? DeriveTitle(toolName)
             : explicitTitle!;
 
-        var (readOnly, destructive, idempotent) = DeriveSafety(verb);
+        // Safety hints (#36) from syntax; lambdas have no class-level defaults.
+        var lambdaSafety = new SafetyArgs(
+            ReadOnly: ReadAttrNullableBoolArg(mcpAttrSyntax, "ReadOnly"),
+            Destructive: ReadAttrNullableBoolArg(mcpAttrSyntax, "Destructive"),
+            Idempotent: ReadAttrNullableBoolArg(mcpAttrSyntax, "Idempotent"),
+            OpenWorld: ReadAttrNullableBoolArg(mcpAttrSyntax, "OpenWorld"),
+            AllowDestructive: allowDestructive);
+        var (readOnly, destructive, idempotent, openWorld) = SafetyHints.Resolve(verb, SafetyArgs.None, lambdaSafety);
 
         return new EndpointModel(
             Namespace: ns,
@@ -637,7 +637,9 @@ public static class ModelBuilder
             TimeoutSeconds: PositiveOrNull(ReadAttrIntArg(mcpAttrSyntax, "TimeoutSeconds", semanticModel, ct)),
             AlwaysListed: ReadAttrNullableBoolArg(mcpAttrSyntax, "AlwaysListed") == true,
             Kind: EndpointKind.MinimalApi,
-            CanUseToolBody: ParameterClassifier.CanUseToolBody(lambdaSymbols, EndpointKind.MinimalApi));
+            CanUseToolBody: ParameterClassifier.CanUseToolBody(lambdaSymbols, EndpointKind.MinimalApi),
+            OpenWorld: openWorld,
+            SafetyConflict: SafetyHints.Conflict(SafetyArgs.None, lambdaSafety));
     }
 
     // The lambda's return type (issue #22): from its method symbol when Roslyn binds one, otherwise
@@ -904,7 +906,8 @@ public static class ModelBuilder
             .FirstOrDefault(kv => kv.Key == "AllowDestructive").Value.Value is bool b && b;
 
         var description = GetXmlSummary(handler) ?? GetDescriptionAttribute(handler);
-        var (readOnly, destructive, idempotent) = DeriveSafety(verb);
+        var handlerSafety = SafetyHints.Read(mcpAttr);
+        var (readOnly, destructive, idempotent, openWorld) = SafetyHints.Resolve(verb, SafetyArgs.None, handlerSafety);
         var (outputMaxLength, outputFields, outputMaxItems) = GetOutputShaping(handler);
 
         var explicitTitle = mcpAttr.NamedArguments
@@ -972,7 +975,9 @@ public static class ModelBuilder
             TimeoutSeconds: ResolveTimeoutSeconds(mcpAttr, classAttr: null),
             AlwaysListed: ReadAlwaysListed(mcpAttr, classAttr: null),
             Kind: EndpointKind.MinimalApi,
-            CanUseToolBody: ParameterClassifier.CanUseToolBody(handler.Parameters, EndpointKind.MinimalApi));
+            CanUseToolBody: ParameterClassifier.CanUseToolBody(handler.Parameters, EndpointKind.MinimalApi),
+            OpenWorld: openWorld,
+            SafetyConflict: SafetyHints.Conflict(SafetyArgs.None, handlerSafety));
     }
 
     /// <summary>

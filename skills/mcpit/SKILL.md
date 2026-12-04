@@ -73,7 +73,9 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
    - XML docs need `<GenerateDocumentationFile>true</GenerateDocumentationFile>` in the
      `.csproj`. Without it, descriptions come out empty and `MCPGEN001` fires.
    - For POST/PUT/PATCH/DELETE, add `AllowDestructive = true` only after the user confirms the
-     agent should be able to do that. Consider `RequiredScope` for these.
+     agent should be able to do that. Consider `RequiredScope` for these. A POST that only reads
+     (search, quote, preview) gets `ReadOnly = true` instead; one that only adds (a draft)
+     gets `Destructive = false`.
    - If an action reads `Request.Body` itself (no `[FromBody]` parameter), add
      `[McpToolBody(typeof(TheBodyType))]`, or the tool gets an empty input schema and sends no body.
    - File uploads (`IFormFile`, `IFormFileCollection`, `[FromForm]` models) work without extra
@@ -106,7 +108,8 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
 
 8. **Build and fix diagnostics.** Run `dotnet build` and resolve every `MCPGEN` warning (see
    [references/troubleshooting.md](references/troubleshooting.md)). Do not suppress `MCPGEN002`
-   with a pragma; acknowledge it with `AllowDestructive = true` or remove the tool.
+   with a pragma; acknowledge it with `AllowDestructive = true`, mark a real read `ReadOnly = true`,
+   or remove the tool.
 
 9. **Verify.** Run the app and connect a client:
 

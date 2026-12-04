@@ -74,4 +74,14 @@ public static class Diagnostics
         category: "McpIt",
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true);
+
+    // Error (#36): the attribute says the tool is read-only and destructive at once, so the hints
+    // the client sees would be a guess.
+    public static readonly DiagnosticDescriptor ConflictingSafetyHints = new(
+        id: "MCPGEN009",
+        title: "Conflicting safety hints on MCP tool",
+        messageFormat: "conflicting safety hints on MCP tool '{0}': {1}",
+        category: "McpIt",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
 }

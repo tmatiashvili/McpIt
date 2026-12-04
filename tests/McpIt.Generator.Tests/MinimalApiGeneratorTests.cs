@@ -59,7 +59,7 @@ public class MinimalApiGeneratorTests
     // spurious CS0037 diagnostics in certain Roslyn versions. In production the
     // real WebApplication.MapGet uses System.Delegate; the generator matches by
     // method name and handler symbol only, so both forms work identically.
-    private const string Stub = """
+    internal const string Stub = """
 
         namespace Microsoft.AspNetCore.Builder
         {

@@ -93,7 +93,7 @@ public class ManifestGeneratorTests
         RunManifest(controller + VersioningAttrs);
 
     // Extracts the 64-char hex AggregateHash from the generated source.
-    private static string ExtractAggregateHash(string generatedSource)
+    internal static string ExtractAggregateHash(string generatedSource)
     {
         var match = Regex.Match(
             generatedSource,

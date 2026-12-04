@@ -124,17 +124,34 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
         Assert.Equal(["onlyHotels", "salesMode"], required);
 
         Assert.Equal(
-            "onlyHotels=True;salesMode=b2c;city=-;country=[];page=1;raw=?onlyHotels=True&salesMode=b2c",
+            "onlyHotels=True;salesMode=b2c;city=-;country=[];page=1;raw=?onlyHotels=true&salesMode=b2c",
             await Call("binding_countries", new() { ["onlyHotels"] = true, ["salesMode"] = "b2c" }));
 
         Assert.Equal(
             "onlyHotels=False;salesMode=b2b;city=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301;country=[TR];page=2;" +
-            "raw=?onlyHotels=False&salesMode=b2b&departureCityId=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301&countryCode=TR&page=2",
+            "raw=?onlyHotels=false&salesMode=b2b&departureCityId=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301&countryCode=TR&page=2",
             await Call("binding_countries", new()
             {
                 ["onlyHotels"] = false, ["salesMode"] = "b2b", ["page"] = 2,
                 ["departureCityId"] = "3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301", ["countryCode"] = "TR",
             }));
+    }
+
+    // ------------------------------------------------------------------ #25 simple query values
+
+    [Fact]
+    public async Task Issue_repro_int_array_query_parameter_binds_every_item()
+    {
+        Assert.Equal("ids=1,2;tags=a b|c&d;open=True;since=2027-05-01T13:45:30.0000000+04:00;raw=" +
+            "?ids=1&ids=2&tag=a%20b&tag=c%26d&open=true&since=2027-05-01T13%3A45%3A30.0000000%2B04%3A00",
+            await Call("binding_ordersByIds", new()
+            {
+                ["ids"] = new[] { 1, 2 }, ["tags"] = new[] { "a b", "c&d" }, ["open"] = true,
+                ["since"] = "2027-05-01T13:45:30+04:00",
+            }));
+
+        // Optional collections left out send nothing.
+        Assert.Equal("ids=7;tags=;open=-;since=-;raw=?ids=7", await Call("binding_ordersByIds", new() { ["ids"] = new[] { 7 } }));
     }
 
     [Fact]

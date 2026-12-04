@@ -45,6 +45,22 @@ public class BindingItemsController : ControllerBase
         => $"onlyHotels={onlyHotels};salesMode={salesMode};city={departureCityId?.ToString() ?? "-"};country=[{countryCode}];page={page};raw={Request.QueryString}";
 }
 
+[ApiController]
+public class BindingOrdersController : ControllerBase
+{
+    /// <summary>Echoes top-level collection, bool and date query parameters (issue #25 repro).</summary>
+    /// <param name="ids">Order ids.</param>
+    /// <param name="tags">Tags.</param>
+    /// <param name="open">Only open orders.</param>
+    /// <param name="since">Changed since.</param>
+    [HttpGet("binding/orders")]
+    [McpTool(Name = "binding_ordersByIds")]
+    public string ByIds([FromQuery] int[] ids, [FromQuery(Name = "tag")] List<string>? tags = null,
+        bool? open = null, DateTimeOffset? since = null) =>
+        $"ids={string.Join(",", ids)};tags={string.Join("|", tags ?? [])};open={open?.ToString() ?? "-"};" +
+        $"since={since?.ToString("O") ?? "-"};raw={Request.QueryString}";
+}
+
 public class DateOptionsRequest
 {
     public bool IsFrom { get; set; }

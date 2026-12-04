@@ -3,6 +3,26 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Top-level collection query parameters are sent as repeated keys, not as the type name**
+  ([#25](https://github.com/tmatiashvili/McpIt/issues/25)). A tool for
+  `ByIds([FromQuery] int[] ids)` called with `{"ids":[1,2]}` sent `?ids=System.Int32%5B%5D`, so
+  the endpoint bound nothing. Simple query parameters now go through
+  `QueryStringBuilder.Pair`, as members of a flattened `[FromQuery]` object already did:
+  collections (`T[]`, `List<T>`, `IEnumerable<T>` of a simple `T`) repeat the key per item
+  (`ids=1&ids=2`) and skip null items, an empty collection sends nothing, booleans are sent as
+  `true`/`false` instead of `True`/`False`, and `DateTime`/`DateTimeOffset` use the round-trip
+  `O` format instead of the current-culture `ToString`. Strings stay one value, and a `byte[]` is
+  now sent as one base64 value, which is what MVC's byte-array binder reads (also for `byte[]`
+  members of flattened objects, which were sent as one key per byte). The `[FromQuery(Name)]`
+  wire name and the "left out when null or at the declared default" rule (#16) are unchanged.
+  Which parameters are query parameters is unchanged: put `[FromQuery]` on a collection parameter
+  of an `[ApiController]` action, since without it ASP.NET Core expects the collection in the
+  request body.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

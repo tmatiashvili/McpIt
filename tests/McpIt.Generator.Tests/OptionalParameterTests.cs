@@ -39,7 +39,7 @@ public class OptionalParameterTests
         Assert.Equal(["onlyHotels", "salesMode"], runner.Required(Tool).OrderBy(x => x).ToArray());
 
         var call = runner.Call(Tool, new Dictionary<string, object?> { ["onlyHotels"] = true, ["salesMode"] = "b2c" });
-        Assert.Equal("onlyHotels=True&salesMode=b2c", call.Query);
+        Assert.Equal("onlyHotels=true&salesMode=b2c", call.Query);
 
         var full = runner.Call(Tool, new Dictionary<string, object?>
         {
@@ -48,7 +48,7 @@ public class OptionalParameterTests
             ["departureCityId"] = Guid.Parse("3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301"),
             ["countryCode"] = "TR",
         });
-        Assert.Equal("onlyHotels=False&salesMode=b2b&departureCityId=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301&countryCode=TR", full.Query);
+        Assert.Equal("onlyHotels=false&salesMode=b2b&departureCityId=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301&countryCode=TR", full.Query);
     }
 
     [Fact]

@@ -118,6 +118,18 @@ Console.WriteLine(
     $"structured: object={structuredObject.StructuredContent?.GetProperty("id")} " +
     $"array={structuredArray.StructuredContent?.GetProperty("result").GetArrayLength()}");
 
+// 7. File uploads (#23): McpFormBody builds the multipart/form-data body generated tools send for
+//    IFormFile / [FromForm] arguments without reflection or JSON serialization.
+using (var multipart = new McpFormBody()
+    .AddField("OrderId", Guid.Empty)
+    .AddField("Codes", new[] { 1, 2 })
+    .AddFile("File", new McpFileArgument { FileName = "a.txt", ContentType = "text/plain", ContentBase64 = "aGk=" })
+    .AddFiles("Attachments", [new McpFileArgument { FileName = "b.bin", ContentBase64 = "AAE=" }])
+    .ToMultipartContent(McpFormBody.DefaultMaxUploadBytes))
+{
+    Console.WriteLine($"multipart:  {multipart.Headers.ContentType?.MediaType} parts={multipart.Count()}");
+}
+
 // Source-generated context covering the AotBodySample type used in section 4 above.
 // The [JsonSerializable] attribute triggers the STJ source generator at compile time,
 // producing strongly-typed metadata that the GetTypeInfo + Serialize path uses instead

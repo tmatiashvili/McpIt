@@ -35,7 +35,7 @@ public static class QueryStringBuilder
         return key + "=" + Uri.EscapeDataString(Format(value));
     }
 
-    private static string Format(object value) => value switch
+    internal static string Format(object value) => value switch
     {
         bool b => b ? "true" : "false",
         DateTime dt => dt.ToString("O", CultureInfo.InvariantCulture),

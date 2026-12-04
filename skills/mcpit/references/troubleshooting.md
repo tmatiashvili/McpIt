@@ -50,6 +50,17 @@ JwtBearer claim mapping renamed `scp` (`MapInboundClaims = false`).
 `ForwardAuthorization` or `ForwardedHeaders` is set without `BaseAddress`. This is intentional;
 set `BaseAddress` to the app's trusted URL.
 
+## An upload tool fails
+
+- "not valid base64": the agent sent the file's text, a URL or a truncated string in
+  `contentBase64`. It must send the bytes base64-encoded (a `data:...;base64,` URL also works).
+- "larger than the N bytes": raise `McpEndpointsOptions.MaxUploadBytes` (default 10 MiB) if
+  larger files are expected; the endpoint's `[RequestSizeLimit]` / `FormOptions` limits apply too.
+- A minimal-API form handler answers 400 or throws about antiforgery: add `.DisableAntiforgery()`
+  to it; the loopback call carries no antiforgery token.
+- `NotSupportedException` about `McpFormBody`: a custom `IMcpEndpointInvoker` must send
+  `McpFormBody.ToMultipartContent(...)` for upload tools.
+
 ## Rate limits, IP rules or logs see every MCP caller as 127.0.0.1
 
 The tool's loopback call comes from the app itself. Set `ForwardClientAddress = true` (1.6.1+)

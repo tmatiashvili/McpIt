@@ -76,6 +76,10 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
      agent should be able to do that. Consider `RequiredScope` for these.
    - If an action reads `Request.Body` itself (no `[FromBody]` parameter), add
      `[McpToolBody(typeof(TheBodyType))]`, or the tool gets an empty input schema and sends no body.
+   - File uploads (`IFormFile`, `IFormFileCollection`, `[FromForm]` models) work without extra
+     attributes: the agent sends `{ fileName, contentType, contentBase64 }` and the tool posts
+     `multipart/form-data`. Raise `MaxUploadBytes` (default 10 MiB) only if the user needs larger
+     files; minimal-API form handlers need `.DisableAntiforgery()`.
 
    Full attribute reference: [references/attributes.md](references/attributes.md).
 

@@ -146,4 +146,79 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
         var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
         Assert.Contains("route parameter 'path'", text);
     }
+
+    // ------------------------------------------------------------------ #23 file uploads
+
+    private static Dictionary<string, object?> FileArg(string name, string text, string? contentType = null)
+    {
+        var arg = new Dictionary<string, object?>
+        {
+            ["fileName"] = name, ["contentBase64"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text)),
+        };
+        if (contentType is not null) arg["contentType"] = contentType;
+        return arg;
+    }
+
+    [Fact]
+    public async Task File_argument_is_uploaded_as_multipart_form_data()
+    {
+        var tools = await _client!.ListToolsAsync();
+        var schema = Assert.Single(tools, t => t.Name == "binding_uploadFile").ProtocolTool.InputSchema.GetRawText();
+        Assert.Contains("contentBase64", schema);
+        Assert.DoesNotContain("contentDisposition", schema);
+
+        Assert.Equal(
+            "folder=inbox;note=urgent;form=True;file=file:report.txt:text/plain:hello upload",
+            await Call("binding_uploadFile", new()
+            {
+                ["folder"] = "inbox", ["note"] = "urgent", ["file"] = FileArg("report.txt", "hello upload", "text/plain"),
+            }));
+    }
+
+    [Fact]
+    public async Task File_collection_is_uploaded_as_repeated_parts()
+    {
+        Assert.Equal(
+            "files:a.txt:application/octet-stream:first|files:b.csv:text/csv:x,y",
+            await Call("binding_uploadFiles", new()
+            {
+                ["files"] = new[] { FileArg("a.txt", "first"), FileArg("b.csv", "x,y", "text/csv") },
+            }));
+    }
+
+    [Fact]
+    public async Task Issue_example_FromForm_model_with_a_file_reaches_the_controller()
+    {
+        const string orderId = "3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301";
+        Assert.Equal(
+            $"order={orderId};title=Invoice;file=File:invoice.pdf:application/pdf:%PDF-1.7",
+            await Call("binding_attachDocument", new()
+            {
+                ["request"] = new Dictionary<string, object?>
+                {
+                    ["orderId"] = orderId, ["title"] = "Invoice",
+                    ["file"] = FileArg("invoice.pdf", "%PDF-1.7", "application/pdf"),
+                },
+            }));
+
+        // Without a file the other fields still bind.
+        Assert.Equal($"order={orderId};title=-;file=none", await Call("binding_attachDocument", new()
+        {
+            ["request"] = new Dictionary<string, object?> { ["orderId"] = orderId },
+        }));
+    }
+
+    [Fact]
+    public async Task Invalid_base64_is_a_tool_error()
+    {
+        var result = await _client!.CallToolAsync("binding_uploadFile", new Dictionary<string, object?>
+        {
+            ["folder"] = "inbox",
+            ["file"] = new Dictionary<string, object?> { ["fileName"] = "a.txt", ["contentBase64"] = "%%%not-base64" },
+        });
+
+        Assert.True(result.IsError);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.Contains("not valid base64", text);
+    }
 }

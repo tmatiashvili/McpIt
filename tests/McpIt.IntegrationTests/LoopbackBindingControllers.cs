@@ -78,3 +78,56 @@ public static class BindingHandlers
     public static string Stock([Microsoft.AspNetCore.Http.AsParameters] StockRequest request) =>
         $"shop={request.ShopId};q={request.Q ?? "-"};page={request.Page}";
 }
+
+/// <summary>The [FromForm] model of the #23 issue example.</summary>
+public class UploadRequest
+{
+    /// <summary>The order the document belongs to.</summary>
+    public Guid OrderId { get; set; }
+
+    /// <summary>Document title.</summary>
+    public string? Title { get; set; }
+
+    /// <summary>The document.</summary>
+    public Microsoft.AspNetCore.Http.IFormFile? File { get; set; }
+}
+
+// File uploads (#23): each action echoes the bytes, file name, content type and form fields it got.
+[ApiController]
+public class BindingUploadsController : ControllerBase
+{
+    private static async Task<string> Describe(Microsoft.AspNetCore.Http.IFormFile? file)
+    {
+        if (file is null) return "none";
+        using var stream = new MemoryStream();
+        await file.CopyToAsync(stream);
+        return $"{file.Name}:{file.FileName}:{file.ContentType}:{System.Text.Encoding.UTF8.GetString(stream.ToArray())}";
+    }
+
+    /// <summary>Stores one file in a folder.</summary>
+    /// <param name="folder">Target folder.</param>
+    /// <param name="file">The file.</param>
+    /// <param name="note">A form field next to the file.</param>
+    [HttpPost("binding/uploads/{folder}")]
+    [McpTool(Name = "binding_uploadFile")]
+    public async Task<string> UploadFile(string folder, Microsoft.AspNetCore.Http.IFormFile file, [FromForm] string? note) =>
+        $"folder={folder};note={note ?? "-"};form={Request.HasFormContentType};file={await Describe(file)}";
+
+    /// <summary>Stores several files.</summary>
+    /// <param name="files">The files.</param>
+    [HttpPost("binding/uploads/batch")]
+    [McpTool(Name = "binding_uploadFiles")]
+    public async Task<string> UploadFiles(Microsoft.AspNetCore.Http.IFormFileCollection files)
+    {
+        var parts = new List<string>();
+        foreach (var f in files) parts.Add(await Describe(f));
+        return string.Join("|", parts);
+    }
+
+    /// <summary>Attaches a document to an order (the #23 issue example).</summary>
+    /// <param name="request">The document and its order.</param>
+    [HttpPost("binding/orders/documents")]
+    [McpTool(Name = "binding_attachDocument", AllowDestructive = true)]
+    public async Task<string> Upload([FromForm] UploadRequest request) =>
+        $"order={request.OrderId};title={request.Title ?? "-"};file={await Describe(request.File)}";
+}

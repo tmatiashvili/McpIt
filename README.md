@@ -164,6 +164,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 
 - **Output schema and structured content.** An action with a typed result (`Task<Order>`, `ActionResult<Order>`, `Ok<Order>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult`) lists `Order` as the tool's `outputSchema`, and its JSON answer comes back as `structuredContent` as well as text. Opt out with `[McpTool(StructuredOutput = false)]`. See [Output schema and structured content](#output-schema-and-structured-content).
 - **Declared request body with `[McpToolBody]`.** An action that reads `Request.Body` itself (no `[FromBody]` parameter) declares its body type so the tool still gets a typed `body` argument and sends it as JSON. See [Actions that read the request body themselves](#actions-that-read-the-request-body-themselves).
+- **File uploads.** Actions taking `IFormFile`, `IFormFileCollection` or a `[FromForm]` model get file arguments (`fileName`, `contentType`, `contentBase64`), and the tool posts `multipart/form-data` the way model binding reads it. See [File uploads and form posts](#file-uploads-and-form-posts).
 - **Per-tool auth scope gate.** `[McpTool(RequiredScope = "orders:write")]` makes the generated tool verify the caller's OAuth scope before the loopback call. A denied check returns a structured JSON error without invoking the endpoint. See [Per-tool auth scope gate](#per-tool-auth-scope-gate).
 - **Tool-manifest integrity hash.** At compile time, `McpManifestGenerator` emits `McpIt.Generated.McpItManifest` with `AggregateHash`, `Json`, and `ToolNames`. `app.MapMcpManifest(McpIt.Generated.McpItManifest.Json)` serves it at `GET /mcp/manifest`. Snapshot the hash in CI to detect drift in tool names, descriptions, verbs, routes and parameter types. See [Tool-manifest integrity hash](#tool-manifest-integrity-hash).
 - **Safety hints from HTTP verbs.** MCP tool annotations are derived from the verb: GET is read-only and idempotent; POST, PUT, PATCH, and DELETE are flagged destructive (PUT and DELETE also idempotent). Exposing a destructive operation raises a build warning until you acknowledge it with `[McpTool(AllowDestructive = true)]`.
@@ -496,6 +497,44 @@ The tool gets a `body` argument with `ImportOrdersRequest`'s JSON schema, and th
 
 ---
 
+## File uploads and form posts
+
+An action that takes a file (`IFormFile`, `IFormFileCollection`, `IFormFile[]`, `List<IFormFile>`) or `[FromForm]` arguments reads a `multipart/form-data` body. Its tool gets file arguments the agent can fill and sends that body:
+
+```csharp
+public class UploadRequest
+{
+    /// <summary>The order the document belongs to.</summary>
+    public Guid OrderId { get; set; }
+    public string? Title { get; set; }
+    public IFormFile? File { get; set; }
+}
+
+/// <summary>Attaches a document to an order.</summary>
+[HttpPost("api/orders/documents")]
+[McpTool(AllowDestructive = true)]
+public Task<IActionResult> Upload([FromForm] UploadRequest request) => ...;
+```
+
+The agent calls it with:
+
+```json
+{ "request": { "orderId": "3f25e3c4-...", "title": "Invoice",
+               "file": { "fileName": "invoice.pdf", "contentType": "application/pdf", "contentBase64": "JVBERi0x..." } } }
+```
+
+- **Files.** Each file is a `McpFileArgument`: `fileName` and `contentBase64` are required, `contentType` defaults to `application/octet-stream`. A `data:application/pdf;base64,...` URL is accepted as `contentBase64` and supplies the type. File collections are arrays of it. The endpoint gets an ordinary `IFormFile` with that name, type and bytes.
+- **`[FromForm]` models** become one object argument generated from the model: file properties become `McpFileArgument`, other properties keep their type, and properties the agent leaves out are not sent, so the model keeps its defaults. Properties with `[Required]`/`[BindRequired]` or a non-nullable reference type are required, as MVC validates them. Nested objects are sent as `Parent.Child` fields; files inside nested objects and collections of objects are not supported.
+- **Part names** follow model binding: the parameter or property name, `[FromForm(Name = "...")]`, `[BindProperty(Name = "...")]`, `name.Member` when the model parameter has `[FromForm(Name = "name")]`. Collections repeat the key; values use the invariant culture. `[FromForm]` simple parameters are sent as form fields next to the files.
+- **Forms without files** (`[FromForm] string title`) are sent as `multipart/form-data` too; MVC and minimal APIs bind it like `application/x-www-form-urlencoded`.
+- **Limits.** `McpEndpointsOptions.MaxUploadBytes` (default 10 MiB) caps the decoded size of all files in one call. It is checked from the base64 length before anything is decoded, and a larger call fails with a tool error. Invalid base64 or an invalid content type also fails the tool with a message, without calling the endpoint. Base64 travels inside the MCP request, so the MCP endpoint's request size limit and the endpoint's own limits (`FormOptions.MultipartBodyLengthLimit`, `[RequestSizeLimit]`) still apply.
+- **File names** reach the endpoint without directory parts or control characters (`../../x.pdf` becomes `x.pdf`). Still treat `IFormFile.FileName` as untrusted, as for any upload.
+- **Minimal APIs.** Form-bound handlers validate antiforgery tokens when `UseAntiforgery()` is on; the loopback call has none, so mark API endpoints called by agents with `.DisableAntiforgery()`.
+- **Custom invokers** receive a `McpFormBody` as the body of `InvokeToolAsync`; send `McpFormBody.ToMultipartContent(maxUploadBytes)`. The default interface implementation throws `NotSupportedException` instead of sending it as JSON.
+- Passing a large file by MCP resource URI instead of base64 is not supported yet.
+
+---
+
 ## Per-parameter descriptions
 
 XML `<param name="...">` doc comments on a `[McpTool]` action are emitted as `[Description]` attributes on the generated tool's input parameters and surfaced in the MCP `inputSchema` description field, so agents see them alongside the type.
@@ -613,6 +652,8 @@ internal partial class SampleJsonContext : JsonSerializerContext { }
 ```
 
 When `SerializerOptions` is set, the loopback request-body path calls `GetTypeInfo(bodyType)` instead of reflective `JsonSerializer.Serialize`. Omitting `SerializerOptions` falls back to reflective serialization (the zero-config default) with `JsonSerializerDefaults.Web`, so bodies are sent in camelCase, the names the tool's input schema shows. Options you supply are used as they are: start from `JsonSerializerDefaults.Web` (as above) to keep camelCase, or set your own naming policy. `SerializerOptions` is also the way to change body naming or converters when AOT is not a concern.
+
+File uploads and `[FromForm]` arguments are not serialized: the generated tool builds a `McpFormBody` from the arguments and the invoker sends it as `multipart/form-data` without reflection, so those types need no `[JsonSerializable]` entry.
 
 A `TypeInfoResolver` is optional. `o.SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web) { ... }` without one serializes bodies with reflection-based metadata and your settings, as `JsonSerializer` does. A source-generated context is required only where reflection-based serialization is disabled (Native AOT, `JsonSerializerIsReflectionEnabledByDefault=false`); there `AddMcpEndpoints` throws at startup if the resolver is missing.
 

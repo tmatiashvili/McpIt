@@ -60,6 +60,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   `McpToolOutputShape(maxLength, fields, maxItems, structuredContent)`,
   `McpToolOutputShape.StructuredContent` and `HasShaping`. The manifest hash does not cover output
   schemas, so existing snapshots are unchanged.
+- **File uploads: `IFormFile`, `IFormFileCollection` and `[FromForm]` arguments are sent as
+  `multipart/form-data`** ([#23](https://github.com/tmatiashvili/McpIt/issues/23)). The input
+  schema of such a tool described the `IFormFile` interface (`contentDisposition`, `headers`,
+  `length`, ...) and the call went out as JSON, so the endpoint never got a file. A file argument
+  is now a `McpFileArgument` object, `{ "fileName", "contentType" (optional, default
+  `application/octet-stream`), "contentBase64" }` (a `data:` URL is accepted too);
+  `IFormFileCollection`, `IFormFile[]`, `List<IFormFile>` and `IEnumerable<IFormFile>` become
+  arrays of it. A `[FromForm]` model becomes an object argument generated from the model: file
+  members become `McpFileArgument`, ordinary members keep their type, and members the agent leaves
+  out are not sent. The tool sends a `McpFormBody`: file parts with the file name and content type,
+  and form fields in the names MVC binds (parameter or property name, `[FromForm(Name)]`,
+  `[BindProperty(Name)]`, `prefix.Member` for a named model, `Parent.Child` for nested objects,
+  repeated keys for collections, invariant culture). `[FromForm]` posts without files are sent as
+  `multipart/form-data` too, which MVC and minimal APIs bind like a URL-encoded form.
+  `HttpClientMcpEndpointInvoker` recognizes the body (no reflection, no JSON); invalid base64 or a
+  bad content type fails the tool with a message, and the new `McpEndpointsOptions.MaxUploadBytes`
+  (default 10 MiB, checked before decoding) caps the files of one call. File names lose directory
+  parts and control characters. Custom `IMcpEndpointInvoker` implementations get a
+  `NotSupportedException` for such tools unless they send `McpFormBody.ToMultipartContent()`. The
+  tool manifest fingerprints file arguments as `McpFileArgument`, so the hash changes for tools
+  that take files. Not supported yet: MCP resource URIs instead of base64, files inside nested
+  objects of a `[FromForm]` model, and collections of objects in a form model.
 
 ### Changed
 

@@ -109,6 +109,15 @@ Ignored, with `MCPGEN006`, when the action already has a body parameter. If a pa
 already named `body`, the argument is named `requestBody`. Add `T` to the `JsonSerializerContext`
 when using source-generated `SerializerOptions`.
 
+## File uploads and `[FromForm]` (no attribute needed)
+
+`IFormFile` becomes a `McpFileArgument` argument (`fileName`, optional `contentType`,
+`contentBase64`); `IFormFileCollection`, `IFormFile[]`, `List<IFormFile>` an array of it. A
+`[FromForm]` model becomes an object generated from the model (files as `McpFileArgument`). The tool
+posts `multipart/form-data` with the names model binding reads (`[FromForm(Name)]`,
+`[BindProperty(Name)]`, `Parent.Child`). Files inside nested objects and collections of objects in a
+form model are not supported. Size cap: `McpEndpointsOptions.MaxUploadBytes` (10 MiB).
+
 ## Minimal APIs
 
 ```csharp

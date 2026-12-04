@@ -154,6 +154,10 @@ Forwarding without a pinned `BaseAddress` throws at startup, because an auto-det
 
 A non-2xx answer becomes a tool error (`isError: true`) with text such as `HTTP 404 Not Found: {...}`. Set `AddMcpEndpoints(o => o.ErrorDetail = McpErrorDetail.Status)` to leave error bodies out, or `McpErrorDetail.None` to hide the status too. An image comes back as MCP image content, audio as audio content, and other binary types (PDF, Excel, `application/octet-stream`) as an embedded resource with a base64 blob, up to `MaxBinaryBytes` (1 MiB by default); larger files are described in one line instead. A loopback call that exceeds `Timeout` (100 s by default) returns an error saying the endpoint may still complete it.
 
+### Can an agent call an endpoint that takes a file upload?
+
+Yes. An `IFormFile`, `IFormFileCollection`/`IFormFile[]`/`List<IFormFile>` or `[FromForm]` model argument becomes a file argument `{ "fileName", "contentType", "contentBase64" }` (or an array of them, or an object generated from the model), and the tool posts `multipart/form-data` with the part names model binding reads. `McpEndpointsOptions.MaxUploadBytes` (10 MiB by default) caps the files of one call; invalid base64 is a tool error. Minimal-API form handlers need `.DisableAntiforgery()`, since the loopback call carries no antiforgery token. Resource URIs instead of base64 are not supported yet.
+
 ### My per-IP rate limits and IP rules see every agent as 127.0.0.1
 
 Tools call your endpoints over loopback, so the endpoint sees the app itself as the client. Set `o.ForwardClientAddress = true` (1.6.1+): McpIt appends the MCP caller's address to `X-Forwarded-For`, and `app.UseForwardedHeaders()` (with `ForwardedHeaders = ForwardedHeaders.XForwardedFor`; loopback is a known proxy by default) restores it as `RemoteIpAddress`. See the README's [Client IP section](../README.md#client-ip-rate-limits-and-ip-rules).

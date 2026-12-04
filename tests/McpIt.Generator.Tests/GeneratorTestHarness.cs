@@ -48,6 +48,10 @@ public static class GeneratorTestHarness
             // Minimal-API typed results (Ok<T>, Results<...>) and IResult, for #22 output schemas.
             typeof(Microsoft.AspNetCore.Http.HttpResults.Ok<>),
             typeof(Microsoft.AspNetCore.Http.IResult),
+            // File uploads (#23): IFormFile / IFormFileCollection and [FromForm].
+            typeof(Microsoft.AspNetCore.Http.IFormFile),
+            typeof(Microsoft.AspNetCore.Mvc.FromFormAttribute),
+            typeof(Microsoft.AspNetCore.Mvc.BindPropertyAttribute),
         };
 
         var extraRefs = extraTypes

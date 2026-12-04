@@ -20,7 +20,9 @@ public static class ServiceCollectionExtensions
     /// credentials and does not require one. Set <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> to
     /// surface non-2xx responses as <see cref="McpEndpointInvocationException"/>.
     /// </param>
-    /// <exception cref="ArgumentOutOfRangeException"><see cref="McpEndpointsOptions.Timeout"/> is zero or negative.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="McpEndpointsOptions.Timeout"/> or <see cref="McpEndpointsOptions.MaxUploadBytes"/> is zero or negative.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// Header forwarding is configured without a pinned <see cref="McpEndpointsOptions.BaseAddress"/>,
     /// or <see cref="McpEndpointsOptions.SerializerOptions"/> has no <c>TypeInfoResolver</c> while
@@ -84,6 +86,11 @@ public static class ServiceCollectionExtensions
             throw new ArgumentOutOfRangeException(
                 nameof(McpEndpointsOptions.Timeout), timeout,
                 "McpEndpointsOptions.Timeout must be positive or Timeout.InfiniteTimeSpan.");
+
+        if (options.MaxUploadBytes <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(McpEndpointsOptions.MaxUploadBytes), options.MaxUploadBytes,
+                "McpEndpointsOptions.MaxUploadBytes must be positive.");
 
         services.AddHttpContextAccessor();
         services.AddSingleton(options);

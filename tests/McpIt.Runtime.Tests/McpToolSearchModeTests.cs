@@ -196,7 +196,8 @@ public class McpToolSearchModeTests
     // Runs the tools/list request filters WithToolSearch installed over a result holding every
     // registered tool (what the SDK's own handler returns), plus a hand-registered "ping".
     internal static async Task<string[]> ListedNames(
-        IReadOnlyList<McpToolDescriptor> catalog, Action<McpToolSearchOptions>? configure)
+        IReadOnlyList<McpToolDescriptor> catalog, Action<McpToolSearchOptions>? configure,
+        Action<McpToolSearchSessions?>? seedSessions = null)
     {
         var services = new ServiceCollection();
         foreach (var d in catalog)
@@ -204,6 +205,7 @@ public class McpToolSearchModeTests
         services.AddSingleton<McpServerTool>(new FakeTool("ping", """{"type":"object"}"""));
         services.AddMcpServer().WithToolSearch(catalog, configure);
         await using var provider = services.BuildServiceProvider();
+        seedSessions?.Invoke(provider.GetServices<McpServerTool>().OfType<McpToolSearchTool>().Single().Sessions);
 
         var options = provider.GetRequiredService<IOptions<McpServerOptions>>().Value;
         McpRequestHandler<ListToolsRequestParams, ListToolsResult> handler = (_, _) =>

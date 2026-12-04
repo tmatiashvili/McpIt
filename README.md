@@ -738,10 +738,13 @@ builder.Services.AddMcpServer()
 
 | Option | Default | Effect |
 |---|---|---|
-| `Mode` | `ListAll` | `SearchOnly` hides the catalog tools from `tools/list` and adds `inputSchema` to search results. |
-| `AlwaysListed` | empty | Catalog tool names kept in `tools/list` in search-only mode. A name that is not in the catalog throws at startup. |
+| `Mode` | `ListAll` | `SearchOnly` hides the catalog tools from `tools/list` and adds `inputSchema` to search results. `Dynamic` (1.8.0+) does the same and adds found tools to the session's list (below). |
+| `AlwaysListed` | empty | Catalog tool names kept in `tools/list` in `SearchOnly` and `Dynamic` mode. A name that is not in the catalog throws at startup. |
 | `EnableCallTool` | `false` | Adds `call_tool(name, arguments)` for clients that only call tools they saw in `tools/list`. |
 | `CallToolName` | `call_tool` | Renames that meta-tool. |
+| `MaxDiscoveredTools` | `20` | `Dynamic` mode only: found tools kept per session (1 to 500); the least recently found leaves first. |
+
+`call_tool` does not invoke the target itself: a request filter placed first in the server's `tools/call` pipeline rewrites the request into a call of the named tool, so your other request filters, `RequiredScope` gates, tracing and logging see the real tool. Hiding uses a `tools/list` request filter too; hidden tools stay registered.
 
 **Pin a tool on the endpoint (1.8.0+).** Instead of listing names in `o.AlwaysListed`, mark the endpoint. The pin then follows a rename, and a controller class can pin all its tools:
 
@@ -753,7 +756,24 @@ public ActionResult<Profile> GetProfile() { ... }
 
 The generator writes it into `McpItToolCatalog` (`McpToolDescriptor.AlwaysListed`) and `WithToolSearch` pins those tools in addition to `o.AlwaysListed`. On a controller class it is a default that an action's explicit `AlwaysListed = false` overrides. It has no effect in `ListAll` mode and is not part of the manifest hash.
 
-`call_tool` does not invoke the target itself: a request filter placed first in the server's `tools/call` pipeline rewrites the request into a call of the named tool, so your other request filters, `RequiredScope` gates, tracing and logging see the real tool. Hiding uses a `tools/list` request filter too; hidden tools stay registered. The list is the same for every session: the dynamic variant (adding found tools to a session's list with `notifications/tools/list_changed`) is not implemented.
+**Dynamic mode: found tools join the session's list (1.8.0+).** In search-only mode a found tool never appears in `tools/list`, so clients that only call listed tools must go through `call_tool`, which hides the tool's own schema and annotations. `ToolSearchMode.Dynamic` starts with the same small list; after each `search_tools` call the tools it found are added to that session's `tools/list` and the server sends the session `notifications/tools/list_changed`, so the client refreshes its list and shows the real tools:
+
+```csharp
+builder.Services.AddMcpServer()
+    .WithHttpTransport()                    // stateful sessions (the default); not Stateless = true
+    .WithToolsFromAssembly()
+    .WithToolSearch(McpItToolCatalog.Tools, o =>
+    {
+        o.Mode = ToolSearchMode.Dynamic;
+        o.MaxDiscoveredTools = 20;          // per session; least recently found leaves first
+    });
+```
+
+- Each session has its own set: one client's searches never change another client's list. A search that only finds tools already in the set sends no notification.
+- The set lives in memory, keyed by the MCP session id, and is dropped when the session ends (deleted by the client, idle timeout, shutdown). McpIt wraps `HttpServerTransportOptions.RunSessionHandler` for that, calling your own handler if you set one. Transports without a session id, such as stdio, are one session per process.
+- It needs stateful sessions. With `WithHttpTransport(o => o.Stateless = true)` the server fails at startup (an `OptionsValidationException` from `MapMcp` or host start) that names the conflict. Use `SearchOnly` for stateless servers. With several server instances behind a load balancer, keep a session on one instance; the found-tool set is not shared between instances.
+- The server advertises the `tools.listChanged` capability. Only hidden catalog tools that are registered on the server can join the list, and calls still go through the normal `tools/call` pipeline and filters.
+- Clients that ignore `list_changed` behave as in search-only mode: they can still call any found tool by name or through `call_tool`.
 
 **Discovery documents.** Let agents and crawlers find your MCP server before they connect. `MapMcpDiscovery` builds three documents once at startup from the same catalog:
 

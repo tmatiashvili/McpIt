@@ -169,6 +169,14 @@ app.MapMcpDiscovery(McpItToolCatalog.Tools, o =>
 in a class library, expose it from that library, e.g.
 `public static IReadOnlyList<McpToolDescriptor> McpTools => McpItToolCatalog.Tools;`.
 
+Search modes (`WithToolSearch(..., o => o.Mode = ...)`):
+
+| Mode | `tools/list` |
+|---|---|
+| `ListAll` (default) | Every tool plus `search_tools`. |
+| `SearchOnly` (1.7.0+) | Meta-tools, pinned tools (`o.AlwaysListed`, `[McpTool(AlwaysListed = true)]`) and non-catalog tools. Works stateless. |
+| `Dynamic` (1.8.0+) | As `SearchOnly`, plus the tools each session found with `search_tools` (at most `o.MaxDiscoveredTools`, default 20, least recently found evicted); the session gets `notifications/tools/list_changed`. Stateful sessions only: `Stateless = true` fails at startup. |
+
 ## Tool-manifest hash
 
 ```csharp

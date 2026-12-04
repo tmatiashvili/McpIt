@@ -136,6 +136,10 @@ When an API exposes more than a dozen or so tools, help the agent find the right
 - Pin the few tools needed on every task on the endpoint itself with
   `[McpTool(AlwaysListed = true)]` (also as a controller-class default) instead of
   `o.AlwaysListed.Add(...)`, so the pin follows renames (1.8.0+).
+- With stateful sessions, `o.Mode = ToolSearchMode.Dynamic` also adds the tools a search found to
+  that session's `tools/list` and sends `notifications/tools/list_changed` (bounded by
+  `o.MaxDiscoveredTools`, default 20). Not for `WithHttpTransport(o => o.Stateless = true)`: startup
+  fails; use `SearchOnly` there (1.8.0+).
 - Serve discovery documents (`/llms.txt`, MCP Server Card, `/.well-known/ai-catalog.json`) with
   `app.MapMcpDiscovery(McpItToolCatalog.Tools, o => { o.ServerName = "com.example/orders"; ... })`.
 

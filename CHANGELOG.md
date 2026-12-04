@@ -15,6 +15,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   into `McpItToolCatalog` as the new `McpToolDescriptor.AlwaysListed` (init property, default
   `false`; emitted only when set), and `WithToolSearch` pins those tools in addition to
   `o.AlwaysListed`. No effect in `ListAll` mode; not part of the manifest hash.
+- **Dynamic tool search mode: found tools join the session's `tools/list`**
+  ([#29](https://github.com/tmatiashvili/McpIt/issues/29)). In search-only mode a found tool
+  never appeared in `tools/list`, so clients that only call listed tools had to use `call_tool`
+  and lost the tool's own schema and annotations. `ToolSearchMode.Dynamic` starts with the
+  search-only list; each `search_tools` call adds the tools it found to that session's list and
+  sends the session `notifications/tools/list_changed`. The set is bounded per session by
+  `McpToolSearchOptions.MaxDiscoveredTools` (default 20, least recently found evicted), kept in
+  memory by MCP session id, and dropped when the session ends (McpIt wraps
+  `HttpServerTransportOptions.RunSessionHandler`, calling the app's own handler). Other sessions are
+  not affected. The server advertises `tools.listChanged`. Stateless HTTP
+  (`HttpServerTransportOptions.Stateless = true`) is rejected at startup with an
+  `OptionsValidationException` that names the conflict. Only hidden catalog tools registered on the
+  server can join a list; `tools/call` and its filters are unchanged.
 
 ## [1.7.0] - 2026-12-04
 

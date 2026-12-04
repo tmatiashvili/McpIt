@@ -222,21 +222,8 @@ public class CollectionBindingInferenceTests
     }
 
     [Theory]
-    [InlineData(Kind.MethodGroup, "GET")]
-    [InlineData(Kind.MethodGroup, "POST")]
-    [InlineData(Kind.Lambda, "GET")]
-    [InlineData(Kind.Lambda, "POST")]
-    public void Minimal_api_enumerable_interface_stays_a_query_value(Kind kind, string verb)
-    {
-        // RequestDelegateFactory resolves an IEnumerable<T> parameter from DI (IsService is true
-        // for IEnumerable<>), so no request binds it; McpIt keeps sending it as before.
-        AssertQuery(Call(kind, verb, "IEnumerable<int>"), "IEnumerable<int>");
-    }
-
-    [Theory]
     [InlineData(Kind.ApiController)]
     [InlineData(Kind.Controller)]
-    [InlineData(Kind.MethodGroup)]
     public void Enumerable_parameter_is_a_tool_argument_not_a_DI_service(Kind kind)
     {
         // The MCP SDK binds a parameter DI calls a service (every IEnumerable<T>) from DI and leaves

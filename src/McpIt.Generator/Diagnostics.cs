@@ -70,7 +70,7 @@ public static class Diagnostics
     public static readonly DiagnosticDescriptor InferredBodyOnGetOrDelete = new(
         id: "MCPGEN008",
         title: "MCP tool sends an inferred JSON body on a GET/DELETE request",
-        messageFormat: "MCP tool '{0}' sends parameter '{1}' as the JSON body of a {2} request because the endpoint infers [FromBody] for its type; proxies and clients often drop a {2} body and minimal APIs reject an inferred one at startup. Add [FromQuery] to send it in the query string, or [FromBody] to keep the body.",
+        messageFormat: "MCP tool '{0}' sends parameter '{1}' as the JSON body of a {2} request: {3}. Add [FromQuery] to send it in the query string, or [FromBody] to keep the body.",
         category: "McpIt",
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true);

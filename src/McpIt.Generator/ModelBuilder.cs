@@ -105,11 +105,14 @@ public static class ModelBuilder
 
         var cancellationTokenType = ctx.SemanticModel.Compilation
             .GetTypeByMetadataName("System.Threading.CancellationToken");
-        var undescribed = GetUndescribedParameters(method.Parameters, paramDescriptions, cancellationTokenType);
-
-        // [ApiController] or not decides where unattributed parameters go (#32).
+        // [ApiController] or not decides where unattributed parameters go (#32). Parameters bound
+        // from DI or the HTTP context are not tool arguments.
         var endpointKind = ParameterClassifier.ControllerKind(method.ContainingType);
-        var parameters = method.Parameters
+        var requestParameters = method.Parameters
+            .Where(p => !ParameterClassifier.IsBoundOutsideRequest(p, endpointKind)).ToArray();
+        var undescribed = GetUndescribedParameters(requestParameters, paramDescriptions, cancellationTokenType);
+
+        var parameters = requestParameters
             .Where(p => !IsCancellationToken(p.Type, cancellationTokenType))
             .Select(p =>
             {
@@ -152,7 +155,8 @@ public static class ModelBuilder
             ToolBodyConflict: bodyConflict,
             OutputSchema: ResolveOutputSchema(method, mcpAttr, classMcpAttr, outputMaxLength, outputFields, outputMaxItems),
             TimeoutSeconds: ResolveTimeoutSeconds(mcpAttr, classMcpAttr),
-            AlwaysListed: ReadAlwaysListed(mcpAttr, classMcpAttr));
+            AlwaysListed: ReadAlwaysListed(mcpAttr, classMcpAttr),
+            Kind: endpointKind);
     }
 
     // [McpTool(AlwaysListed)] (#28): an explicit action value wins over the class default.
@@ -573,6 +577,7 @@ public static class ModelBuilder
             if (paramSym is null) return null;
 
             if (IsCancellationToken(paramSym.Type, ctType)) continue;
+            if (ParameterClassifier.IsBoundOutsideRequest(paramSym, EndpointKind.MinimalApi)) continue;
 
             parameters.Add(ParameterClassifier.Classify(paramSym, route, EndpointKind.MinimalApi, verb));
             if (!HasDescriptionAttribute(paramSym)) undescribed.Add(paramSym.Name);
@@ -627,7 +632,8 @@ public static class ModelBuilder
                 ? null
                 : ResolveLambdaOutputSchema(lambda, semanticModel, compilation, ct),
             TimeoutSeconds: PositiveOrNull(ReadAttrIntArg(mcpAttrSyntax, "TimeoutSeconds", semanticModel, ct)),
-            AlwaysListed: ReadAttrNullableBoolArg(mcpAttrSyntax, "AlwaysListed") == true);
+            AlwaysListed: ReadAttrNullableBoolArg(mcpAttrSyntax, "AlwaysListed") == true,
+            Kind: EndpointKind.MinimalApi);
     }
 
     // The lambda's return type (issue #22): from its method symbol when Roslyn binds one, otherwise
@@ -912,9 +918,12 @@ public static class ModelBuilder
 
         var paramDescriptions = GetXmlParamDescriptions(handler);
         var cancellationTokenType = compilation.GetTypeByMetadataName("System.Threading.CancellationToken");
-        var undescribed = GetUndescribedParameters(handler.Parameters, paramDescriptions, cancellationTokenType);
+        // Parameters bound from DI or the HTTP context are not tool arguments (#32).
+        var requestParameters = handler.Parameters
+            .Where(p => !ParameterClassifier.IsBoundOutsideRequest(p, EndpointKind.MinimalApi)).ToArray();
+        var undescribed = GetUndescribedParameters(requestParameters, paramDescriptions, cancellationTokenType);
 
-        var parameters = handler.Parameters
+        var parameters = requestParameters
             .Where(p => !IsCancellationToken(p.Type, cancellationTokenType))
             .Select(p =>
             {
@@ -957,7 +966,8 @@ public static class ModelBuilder
             ToolBodyConflict: bodyConflict,
             OutputSchema: ResolveOutputSchema(handler, mcpAttr, classAttr: null, outputMaxLength, outputFields, outputMaxItems),
             TimeoutSeconds: ResolveTimeoutSeconds(mcpAttr, classAttr: null),
-            AlwaysListed: ReadAlwaysListed(mcpAttr, classAttr: null));
+            AlwaysListed: ReadAlwaysListed(mcpAttr, classAttr: null),
+            Kind: EndpointKind.MinimalApi);
     }
 
     /// <summary>

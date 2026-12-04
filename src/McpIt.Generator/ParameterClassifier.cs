@@ -55,7 +55,7 @@ public static partial class ParameterClassifier
         if (asParameters || plainControllerObject || (fromQuery is not null && !HasAttribute(p, FromBodyAttributeFqn)))
         {
             var explicitName = fromQuery is null ? null : NamedString(fromQuery, "Name");
-            if (asParameters || plainControllerObject || (IsComplex(p.Type) && !IsSimpleCollection(p.Type)))
+            if (asParameters || plainControllerObject || (IsComplex(p.Type) && !IsSimpleCollection(p.Type) && !IsParseable(p.Type, kind)))
             {
                 var (flatType, flatDefault) = Optionality(p, typeName, ParameterSource.Query, route);
                 // MVC creates a complex [FromQuery] object even when no key matches, so the
@@ -145,8 +145,10 @@ public static partial class ParameterClassifier
                 continue;
             }
 
+            // Collections of objects are skipped (#32 review): MVC binds them only from indexed keys
+            // (Items[0].Name), and recursing would send the collection's own properties (Capacity).
             if (!asParameters && depth + 1 < MaxFlattenDepth &&
-                prop.Type.IsReferenceType && prop.Type.TypeKind == TypeKind.Class)
+                prop.Type.IsReferenceType && prop.Type.TypeKind == TypeKind.Class && !IsCollection(prop.Type))
                 Flatten(prop.Type, access + "?.", keyPrefix + EscapeKey(name) + ".", route,
                     asParameters, depth + 1, visiting, members);
         }

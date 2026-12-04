@@ -36,6 +36,7 @@ public sealed class CollectionBindingTests : IAsyncLifetime
             .WithHttpTransport(o => o.Stateless = true)
             .WithToolsFromAssembly(typeof(CollectionBindingTests).Assembly);
         builder.Services.AddMcpEndpoints();
+        builder.Services.Configure<CbOpts>(_ => { });
 
         _app = builder.Build();
         _app.MapControllers();
@@ -129,6 +130,37 @@ public sealed class CollectionBindingTests : IAsyncLifetime
         Assert.Equal("x:3", await Call(tool, new()
         {
             ["filter"] = new Dictionary<string, object?> { ["name"] = "x", ["page"] = 3 },
+        }));
+    }
+
+    // ------------------------------------------------------------------ #32 review
+
+    [Theory]
+    [InlineData("cb_services_svcFirst")]
+    [InlineData("cb_services_fromBody")]
+    public async Task Injected_service_never_displaces_the_body_or_reaches_the_query(string tool)
+    {
+        Assert.Equal("x:3:svc|q=", await Call(tool, new()
+        {
+            ["filter"] = new Dictionary<string, object?> { ["name"] = "x", ["page"] = 3 },
+        }));
+    }
+
+    [Fact]
+    public async Task Injected_options_are_not_a_tool_argument_and_are_never_sent()
+    {
+        var tools = await _client!.ListToolsAsync();
+        var schema = Assert.Single(tools, t => t.Name == "cb_services_options").ProtocolTool.InputSchema;
+        Assert.Equal(["x"], schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("x=1|q=?x=1|len=none|opts=True", await Call("cb_services_options", new() { ["x"] = 1 }));
+    }
+
+    [Fact]
+    public async Task Minimal_api_get_array_of_a_try_parse_type_is_sent_as_query_values()
+    {
+        Assert.Equal("1,2", await Call("cb_group_get_orderIds", new()
+        {
+            ["ids"] = new[] { new Dictionary<string, object?> { ["value"] = 1 }, new Dictionary<string, object?> { ["value"] = 2 } },
         }));
     }
 }

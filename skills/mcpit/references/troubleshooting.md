@@ -11,7 +11,7 @@
 | `MCPGEN005` (info, 1.5.0+) | A parameter has no description. | Add `<param name="...">`. |
 | `MCPGEN006` | `[McpToolBody]` on an action that already has a body parameter; the attribute is ignored. | Remove `[McpToolBody]` or the `[FromBody]`/complex parameter. |
 | `MCPGEN007` (info) | A POST/PUT/PATCH tool sends no request body. | If the action reads `Request.Body` itself, add `[McpToolBody(typeof(T))]`; otherwise ignore. |
-| `MCPGEN008` (info) | A GET/DELETE tool sends a parameter as a JSON body because the endpoint infers `[FromBody]` for it (an unattributed collection or object on an `[ApiController]` action). Proxies and clients often drop a GET body; a minimal-API handler fails at startup. | Add `[FromQuery]` to send it in the query string, or `[FromBody]` to keep the body. |
+| `MCPGEN008` (info) | A GET/DELETE tool sends a parameter as a JSON body because the endpoint infers the body for it: an unattributed collection or object on an `[ApiController]` action (proxies and clients often drop a GET body), or `List<T>`/an object on a minimal-API GET/DELETE handler (ASP.NET Core rejects it when it builds the endpoint). | Add `[FromQuery]` to send it in the query string, or `[FromBody]` to keep the body. |
 
 Enabling `GenerateDocumentationFile` can surface CS1591 warnings for public members without XML
 docs. If the project treats warnings as errors, add `<NoWarn>$(NoWarn);CS1591</NoWarn>` rather
@@ -53,15 +53,22 @@ McpIt sends a parameter without a binding attribute where that kind of endpoint 
 | Unattributed parameter | `[ApiController]` | Controller without `[ApiController]` | Minimal API GET/DELETE | Minimal API POST/PUT/PATCH |
 |---|---|---|---|---|
 | `int[]`, `string[]`, `Guid[]` | JSON body | query, repeated keys | query | JSON body |
-| `List<T>`, `IEnumerable<T>` | JSON body | query | `List<T>` fails at startup; `IEnumerable<T>` comes from DI | `List<T>` JSON body; `IEnumerable<T>` from DI |
+| `List<T>`, `IEnumerable<T>` | JSON body | query | `List<T>` fails at startup; `IEnumerable<T>` comes from DI (not a tool argument) | `List<T>` JSON body; `IEnumerable<T>` from DI |
+| `TryParse` / `[TypeConverter]` type, `StringValues` | query | query | query (arrays too) | query (arrays: body) |
 | object | JSON body | query pairs (`Name=x&Page=3`) | fails at startup | JSON body |
 
 - McpIt 1.8.0 and earlier sent arrays to the query and `List<T>`/objects to the body everywhere:
   an `[ApiController]` `int[]` got 415, a minimal-API POST array got 400 or `null`, and a plain
   controller's `List<T>` or object got an empty list or default properties. Upgrade, or put
   `[FromQuery]`/`[FromBody]` on the parameter.
-- An `IEnumerable<T>` parameter was missing from the tool's input schema (the MCP SDK resolved it
-  from DI) before #32; the tool now takes a `T[]`.
+- An `IEnumerable<T>` controller parameter was missing from the tool's input schema (the MCP SDK
+  resolved it from DI) before #32; the tool now takes a `T[]`.
+- A service parameter (`IOptions<T>`, `ILogger<T>`, an interface you registered, `[FromServices]`)
+  or `HttpContext`/`ClaimsPrincipal` showed up in the loopback URL as its type name (1.8.0) or
+  replaced the JSON body. Since #32 such parameters are left out of the tool. A concrete service
+  class without `[FromServices]` still looks like a model: add `[FromServices]`.
+- A flattened object sent `Items.Capacity=...` for a `List<Item>` member before #32; collections
+  of objects inside flattened objects are now skipped (MVC wants `Items[0].Name` keys).
 - `[ApiController]` is detected on the class, a base class or the assembly. Options the generator
   cannot see (`SuppressInferBindingSourcesForParameters`, custom conventions) are not followed:
   put the binding attribute on the parameter.

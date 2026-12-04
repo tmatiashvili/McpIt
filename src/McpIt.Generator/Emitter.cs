@@ -493,7 +493,7 @@ public static class Emitter
     private static string BuildBodyObjectExpression(EndpointModel model)
     {
         if (FormEmitter.BodyExpression(model) is { } form) return form;
-        var bodyParam = model.Parameters.FirstOrDefault(p => p.Source == ParameterSource.Body);
+        var bodyParam = model.BodyParameter;
         if (bodyParam is null) return "(object?)null";
         return $"(object?){bodyParam.Name}";
     }
@@ -504,7 +504,7 @@ public static class Emitter
     private static string BuildBodyTypeExpression(EndpointModel model)
     {
         if (FormEmitter.HasForm(model)) return "typeof(global::McpIt.McpFormBody)";
-        var bodyParam = model.Parameters.FirstOrDefault(p => p.Source == ParameterSource.Body);
+        var bodyParam = model.BodyParameter;
         if (bodyParam is null) return "(global::System.Type?)null";
         // Strip trailing nullable annotation so typeof() receives a non-nullable type name.
         var typeName = bodyParam.TypeFullyQualified.TrimEnd('?');

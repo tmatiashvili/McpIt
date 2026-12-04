@@ -144,17 +144,25 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         // Collect parameter surface, mirroring ModelBuilder's CancellationToken filter.
         var paramEntries = new List<ManifestParamEntry>();
         var hasBodyParameter = false;
-        // Same endpoint kind as the tool (#32). A minimal-API handler has no verb here, so an
-        // array counts as a body (POST rule); only [McpToolBody] next to one can differ.
-        var endpointKind = ParameterClassifier.DerivesFromControllerBase(method.ContainingType)
+        // Same endpoint kind as the tool (#32). A minimal-API handler's verb is not known here (it
+        // is on the Map* call, which this pipeline does not see), so its arrays are classified by
+        // the GET/DELETE rule (query values), as 1.8.0 did: hashes of existing GET/DELETE tools do
+        // not change. Only [McpToolBody] next to an array on a POST/PUT/PATCH handler differs from
+        // the tool, which ignores [McpToolBody] there (MCPGEN006).
+        var isController = ParameterClassifier.DerivesFromControllerBase(method.ContainingType);
+        var endpointKind = isController
             ? ParameterClassifier.ControllerKind(method.ContainingType)
             : EndpointKind.MinimalApi;
+        var classifyVerb = isController ? httpVerb : "GET";
         foreach (var p in method.Parameters)
         {
             if (IsCancellationToken(p.Type)) continue;
-            var classified = ParameterClassifier.Classify(p, route, endpointKind, httpVerb);
+            var classified = ParameterClassifier.Classify(p, route, endpointKind, classifyVerb);
+            // DI / HTTP-context parameters stay in the fingerprint (unchanged hashes) but are
+            // never a body: the tool leaves them out.
             paramEntries.Add(new ManifestParamEntry(p.Name, ManifestType(p, classified)));
-            if (classified.Source is ParameterSource.Body or ParameterSource.Form)
+            if (classified.Source is ParameterSource.Body or ParameterSource.Form &&
+                !ParameterClassifier.IsBoundOutsideRequest(p, endpointKind))
                 hasBodyParameter = true;
         }
 

@@ -117,7 +117,9 @@ public sealed record EndpointModel(
     int? TimeoutSeconds = null,
     // [McpTool(AlwaysListed = true)] (#28): pinned in tools/list by WithToolSearch's search-only
     // modes. Feeds the generated McpItToolCatalog only; not part of the manifest hash.
-    bool AlwaysListed = false)
+    bool AlwaysListed = false,
+    // (#32) How the endpoint binds unattributed parameters; drives the MCPGEN007/MCPGEN008 text.
+    EndpointKind Kind = EndpointKind.ApiController)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 
@@ -139,6 +141,23 @@ public sealed record EndpointModel(
             foreach (var p in Parameters)
                 if (p.Source is ParameterSource.Body or ParameterSource.Form) return true;
             return false;
+        }
+    }
+
+    // The parameter sent as the JSON body: an explicit [FromBody] one before an inferred one, so an
+    // inferred parameter can never displace it.
+    public ParameterModel? BodyParameter
+    {
+        get
+        {
+            ParameterModel? inferred = null;
+            foreach (var p in Parameters)
+            {
+                if (p.Source != ParameterSource.Body) continue;
+                if (!p.InferredBody) return p;
+                inferred ??= p;
+            }
+            return inferred;
         }
     }
 

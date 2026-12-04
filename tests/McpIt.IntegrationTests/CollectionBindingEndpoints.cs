@@ -25,6 +25,43 @@ public class CbFilter
     public int Page { get; set; }
 }
 
+// #32 review: DI parameters next to request data, and a TryParse element type. The services are
+// ones every WebApplication registers (ILogger<T>, IOptions<T>), because the other test apps
+// load these controllers too and MVC refuses an [ApiController] action whose interface
+// parameter is not a registered service (it would be a second inferred body).
+public sealed class CbOpts { public string ConnectionString { get; set; } = "Server=db;Password=s3cret"; }
+public readonly record struct CbOrderId(int Value)
+{
+    public static bool TryParse(string? s, out CbOrderId id) { var ok = int.TryParse(s, out var v); id = new CbOrderId(v); return ok; }
+    public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+}
+
+[ApiController]
+public class CbServicesController : ControllerBase
+{
+    /// <summary>Echoes a filter next to an injected service.</summary>
+    /// <param name="svc">Injected service.</param>
+    /// <param name="filter">The filter.</param>
+    [HttpPost("cb/services/svcFirst")]
+    [McpTool(Name = "cb_services_svcFirst", AllowDestructive = true)]
+    public string SvcFirst(Microsoft.Extensions.Logging.ILogger<CbServicesController> svc, CbFilter filter) => $"{Echo.Of(filter)}:{(svc is null ? "-" : "svc")}|q={Request.QueryString}";
+
+    /// <summary>Echoes an explicit [FromBody] filter next to an injected service.</summary>
+    /// <param name="svc">Injected service.</param>
+    /// <param name="filter">The filter.</param>
+    [HttpPost("cb/services/fromBody")]
+    [McpTool(Name = "cb_services_fromBody", AllowDestructive = true)]
+    public string FromBody(Microsoft.Extensions.Logging.ILogger<CbServicesController> svc, [FromBody] CbFilter filter) => $"{Echo.Of(filter)}:{(svc is null ? "-" : "svc")}|q={Request.QueryString}";
+
+    /// <summary>Echoes a query value next to injected options, and how big the request body was.</summary>
+    /// <param name="x">A value.</param>
+    /// <param name="opts">Injected options.</param>
+    [HttpGet("cb/services/options")]
+    [McpTool(Name = "cb_services_options")]
+    public string Options(int x, Microsoft.Extensions.Options.IOptions<CbOpts> opts) =>
+        $"x={x}|q={Request.QueryString}|len={Request.ContentLength?.ToString() ?? "none"}|opts={opts.Value is not null}";
+}
+
 internal static class Echo
 {
     public static string Of<T>(IEnumerable<T>? values) => values is null ? "null" : string.Join(",", values);
@@ -260,6 +297,11 @@ public static class CbHandlers
     [McpTool(Name = "cb_group_post_object", AllowDestructive = true)]
     public static string PostObject(CbFilter filter) => Echo.Of(filter);
 
+    /// <summary>Echoes TryParse order ids (minimal-API method group, GET).</summary>
+    /// <param name="ids">The ids.</param>
+    [McpTool(Name = "cb_group_get_orderIds")]
+    public static string GetOrderIds(CbOrderId[] ids) => Echo.Of(ids.Select(i => i.Value));
+
     public static void Map(IEndpointRouteBuilder app)
     {
         app.MapGet("/cb/group/get/intArr", GetIntArr);
@@ -272,6 +314,7 @@ public static class CbHandlers
         app.MapPost("/cb/group/post/guidArr", PostGuidArr);
         app.MapPost("/cb/group/post/nullableArr", PostNullableArr);
         app.MapPost("/cb/group/post/object", PostObject);
+        app.MapGet("/cb/group/get/orderIds", GetOrderIds);
 
         app.MapGet("/cb/lambda/get/intArr", [McpTool(Name = "cb_lambda_get_intArr")] [Description("Echoes int[] ids (minimal-API lambda, GET).")] (int[] ids) => Echo.Of(ids));
         app.MapGet("/cb/lambda/get/strArr", [McpTool(Name = "cb_lambda_get_strArr")] [Description("Echoes string[] ids (minimal-API lambda, GET).")] (string[] ids) => Echo.Of(ids));

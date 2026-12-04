@@ -94,7 +94,9 @@ a base class, `IParsable<T>`/`ISpanParsable<T>` (explicit implementations too), 
 a `[TypeConverter]`. The agent passes the text form (`"5"` for `record OrderId(int Value)`) and it
 is sent unchanged, so `ToString()` does not matter. Such members of a `[FromQuery]`/`[AsParameters]`
 object (or a plain-controller object) make the tool take a generated mirror of the object with
-string members. An interface parameter with `[ModelBinder(typeof(MyBinder))]` on a controller is a
+string members, and so do `[FromForm]` model members (nested `Inner.Ref` and item `Rows[0].Rid`
+fields too). A minimal-API type with a static `BindAsync` binds itself and is not a tool argument
+(`[FromQuery]` makes ASP.NET Core use its `TryParse` instead). An interface parameter with `[ModelBinder(typeof(MyBinder))]` on a controller is a
 `string` sent as the query value named by the parameter (or `[ModelBinder(Name = "...")]`). A value
 sent as the JSON body keeps its declared type.
 

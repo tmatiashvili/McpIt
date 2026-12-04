@@ -67,7 +67,7 @@ public enum FormPartKind { Field, File, Files, Items }
 public sealed record FormPart(FormPartKind Kind, string Key, string Access,
     EquatableArray<FormPart> ItemParts = default);
 
-/// <summary>A generated class mirroring a nested [FromForm] object or collection item that holds files (#30).</summary>
+/// <summary>A generated class mirroring a nested [FromForm] object or collection item that holds files (#30) or values parsed from one string (#33), or a nested query object (#33).</summary>
 public sealed record FormMirrorClass(string Name, EquatableArray<FormModelProperty> Properties);
 
 /// <summary>

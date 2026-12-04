@@ -90,6 +90,14 @@ Check that the tool's schema shows `string` (rebuild after upgrading).
 
 ## A parameter is missing from the tool's schema
 
+- A minimal-API parameter whose type has a static `BindAsync(HttpContext[, ParameterInfo])` (or
+  implements `IBindableFromHttpContext<T>`) binds itself from the request, ahead of any
+  `TryParse`. McpIt cannot know which headers, query keys or body it reads, so the parameter is
+  not a tool argument and nothing is sent for it: `BindAsync` sees the loopback request (with the
+  headers McpIt forwards). To let the agent supply the value, take it as a separate query or route
+  parameter, or put `[FromQuery]` on the parameter so ASP.NET Core uses its `TryParse` and the tool
+  takes a string.
+
 - An unattributed interface parameter is taken for a DI service and left out. One bound by a
   global `IModelBinderProvider` (registered in `MvcOptions.ModelBinderProviders`) cannot be told
   apart at compile time: put `[ModelBinder(typeof(YourBinder))]` on the parameter, and the tool

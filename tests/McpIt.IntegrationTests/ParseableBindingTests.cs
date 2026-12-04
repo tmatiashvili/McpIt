@@ -166,6 +166,38 @@ public sealed class ParseableBindingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Form_model_members_parsed_from_strings_are_string_fields()
+    {
+        var m = await Property("pb_plain_form", "m");
+        Assert.Equal("string,null", Type(m.GetProperty("properties").GetProperty("id")));
+        Assert.Equal("3|n|4|5,6|7:r|9", await Call("pb_plain_form", new()
+        {
+            ["m"] = new Dictionary<string, object?>
+            {
+                ["id"] = "3",
+                ["note"] = "n",
+                ["inner"] = new Dictionary<string, object?> { ["ref"] = "4" },
+                ["ids"] = new[] { "5", "6" },
+                ["rows"] = new[] { new Dictionary<string, object?> { ["rid"] = "7", ["n"] = "r" } },
+            },
+            ["other"] = "9",
+        }));
+    }
+
+    [Fact]
+    public async Task A_minimal_api_bind_async_type_is_not_a_tool_argument()
+    {
+        var tools = await _client!.ListToolsAsync();
+        var schema = Assert.Single(tools, t => t.Name == "pb_lambda_selfBound").ProtocolTool.InputSchema;
+        Assert.Equal(["x"], schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToArray());
+        // BindAsync wins over TryParse: the handler gets what BindAsync builds.
+        Assert.Equal("x=1|v1000", await Call("pb_lambda_selfBound", new() { ["x"] = 1 }));
+        // With [FromQuery] ASP.NET Core uses TryParse, and the value is a string argument.
+        Assert.Equal("string", Type(await Property("pb_lambda_selfBoundQuery", "t")));
+        Assert.Equal("v4", await Call("pb_lambda_selfBoundQuery", new() { ["t"] = "4" }));
+    }
+
+    [Fact]
     public async Task A_minimal_api_post_sends_a_parseable_value_in_the_query()
     {
         Assert.StartsWith("id5|tick|", await Call("pb_group_post_recId", new() { ["id"] = "5" }));

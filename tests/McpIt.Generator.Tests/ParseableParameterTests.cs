@@ -82,6 +82,32 @@ public class ParseableParameterTests
         public class Clock { public string Now() => ""; }
         public class Holder { public Holder(Clock clock) { } public Clock? Self => null; }
         public class ImmutableDto { public ImmutableDto(string name) { Name = name; } public string Name { get; } }
+        public class FormModel
+        {
+            public RecId? Id { get; set; }
+            public string? Note { get; set; }
+            public FormInner? Inner { get; set; }
+            public System.Collections.Generic.List<RecId>? Ids { get; set; }
+            public System.Collections.Generic.List<FormRow>? Rows { get; set; }
+        }
+        public class FormInner { public RecId? Ref { get; set; } }
+        public class FormRow { public RecId? Rid { get; set; } public string? N { get; set; } }
+        public class BaType
+        {
+            public int V { get; private init; }
+            public static System.Threading.Tasks.ValueTask<BaType?> BindAsync(Microsoft.AspNetCore.Http.HttpContext c) => default;
+        }
+        public class BothType
+        {
+            public int V { get; set; }
+            public static bool TryParse(string? s, out BothType r) { r = new BothType(); return true; }
+            public static System.Threading.Tasks.ValueTask<BothType?> BindAsync(Microsoft.AspNetCore.Http.HttpContext c, System.Reflection.ParameterInfo p) => default;
+        }
+        public class BindableType : Microsoft.AspNetCore.Http.IBindableFromHttpContext<BindableType>
+        {
+            public int V { get; set; }
+            public static System.Threading.Tasks.ValueTask<BindableType?> BindAsync(Microsoft.AspNetCore.Http.HttpContext c, System.Reflection.ParameterInfo p) => default;
+        }
         """;
 
     internal static string Controller(string attribute, string actions) => $$"""
@@ -373,6 +399,91 @@ public class ParseableParameterTests
             [HttpGet("a")] [McpTool] public string G([FromQuery] Item f) => "";
             """));
         Assert.Equal("Item", Parameter(runner, Tool(runner, "G"), "f").ParameterType.Name);
+    }
+
+    [Fact]
+    public void From_form_model_members_parsed_from_strings_are_string_fields()
+    {
+        var runner = GeneratedToolRunner.Compile(Controller("", """
+            /// <summary>Creates an order.</summary>
+            [HttpPost("a")] [McpTool(AllowDestructive = true)] public string P([FromForm] FormModel m, [FromForm] RecId other) => "";
+            """));
+        var tool = Tool(runner, "P");
+        var mirror = Parameter(runner, tool, "m").ParameterType;
+        Assert.Equal(typeof(string), mirror.GetProperty("Id")!.PropertyType);
+        Assert.Equal(typeof(string[]), mirror.GetProperty("Ids")!.PropertyType);
+        var inner = mirror.GetProperty("Inner")!.PropertyType;
+        Assert.Equal(typeof(string), inner.GetProperty("Ref")!.PropertyType);
+        var row = mirror.GetProperty("Rows")!.PropertyType.GetElementType()!;
+        Assert.Equal(typeof(string), row.GetProperty("Rid")!.PropertyType);
+        Assert.Equal("string", SchemaType(runner, tool, "other"));
+
+        var value = Activator.CreateInstance(mirror)!;
+        mirror.GetProperty("Id")!.SetValue(value, "3");
+        mirror.GetProperty("Note")!.SetValue(value, "n");
+        var innerValue = Activator.CreateInstance(inner)!;
+        inner.GetProperty("Ref")!.SetValue(innerValue, "4");
+        mirror.GetProperty("Inner")!.SetValue(value, innerValue);
+        mirror.GetProperty("Ids")!.SetValue(value, new[] { "5", "6" });
+        var rowValue = Activator.CreateInstance(row)!;
+        row.GetProperty("Rid")!.SetValue(rowValue, "7");
+        var rows = Array.CreateInstance(row, 1);
+        rows.SetValue(rowValue, 0);
+        mirror.GetProperty("Rows")!.SetValue(value, rows);
+
+        var body = Assert.IsType<McpIt.McpFormBody>(runner.Call(tool, new() { ["m"] = value, ["other"] = "9" }).Body);
+        Assert.Equal(
+            ["Id=3", "Note=n", "Inner.Ref=4", "Ids=5", "Ids=6", "Rows[0].Rid=7", "other=9"],
+            body.Fields.Select(f => f.Key + "=" + f.Value).ToArray());
+    }
+
+    // ------------------------------------------------------------------ BindAsync (#33 review)
+
+    [Theory]
+    [InlineData("Get", "BaType t")]
+    [InlineData("Post", "BaType t")]
+    [InlineData("Get", "BothType t")]
+    [InlineData("Get", "BindableType t")]
+    public void Minimal_api_bind_async_type_is_not_a_tool_argument_and_nothing_is_sent(string verb, string parameter)
+    {
+        // The type binds itself from the whole request (ahead of TryParse); McpIt cannot know what it reads.
+        var runner = GeneratedToolRunner.Compile(Minimal(
+            $$"""
+            /// <summary>Finds orders.</summary>
+            [McpTool(AllowDestructive = true)] public static string Find(int x, {{parameter}}) => "";
+            """,
+            $$"""app.Map{{verb}}("/orders", Handlers.Find);"""));
+        var tool = Tool(runner, "Find");
+        Assert.DoesNotContain(runner.InvokeMethod(tool).GetParameters(), p => p.Name == "t");
+        var call = runner.Call(tool, new() { ["x"] = 1 });
+        Assert.Equal("x=1", call.Query);
+        Assert.Null(call.Body);
+        Assert.DoesNotContain(runner.Result.Diagnostics, d => d.Id == "MCPGEN008");
+    }
+
+    [Fact]
+    public void Minimal_api_bind_async_type_with_from_query_uses_its_try_parse()
+    {
+        var runner = GeneratedToolRunner.Compile(Minimal(
+            """
+            /// <summary>Finds orders.</summary>
+            [McpTool] public static string Find([Microsoft.AspNetCore.Mvc.FromQuery] BothType t) => "";
+            """,
+            """app.MapGet("/orders", Handlers.Find);"""));
+        var tool = Tool(runner, "Find");
+        Assert.Equal("string", SchemaType(runner, tool, "t"));
+        Assert.Equal("t=4", runner.Call(tool, new() { ["t"] = "4" }).Query);
+    }
+
+    [Fact]
+    public void Controller_ignores_bind_async()
+    {
+        // MVC does not use BindAsync: a TryParse type stays a string query value.
+        var runner = GeneratedToolRunner.Compile(Controller("[ApiController]", """
+            /// <summary>Finds orders.</summary>
+            [HttpGet("a")] [McpTool] public string G(BothType t) => "";
+            """));
+        Assert.Equal("t=4", runner.Call(Tool(runner, "G"), new() { ["t"] = "4" }).Query);
     }
 
     // ------------------------------------------------------------------ 3: smaller gaps

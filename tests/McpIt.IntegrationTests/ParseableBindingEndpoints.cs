@@ -106,6 +106,37 @@ public class PbItem { public string? Name { get; set; } }
 /// <summary>A JSON body.</summary>
 public class PbDto { public string? Name { get; set; } }
 
+/// <summary>A [FromForm] model with members parsed from one string, nested and in collection items.</summary>
+public class PbFormModel
+{
+    public PbRecId? Id { get; set; }
+    public string? Note { get; set; }
+    public PbFormInner? Inner { get; set; }
+    public List<PbRecId>? Ids { get; set; }
+    public List<PbFormRow>? Rows { get; set; }
+}
+
+/// <summary>A nested form object.</summary>
+public class PbFormInner { public PbRecId? Ref { get; set; } }
+
+/// <summary>A form collection item.</summary>
+public class PbFormRow { public PbRecId? Rid { get; set; } public string? N { get; set; } }
+
+/// <summary>Binds itself from the request with BindAsync (minimal APIs), ahead of its TryParse.</summary>
+public class PbSelfBound
+{
+    public int V { get; set; }
+
+    public static bool TryParse(string? s, out PbSelfBound result)
+    {
+        result = new PbSelfBound { V = int.TryParse(s, out var v) ? v : -1 };
+        return true;
+    }
+
+    public static ValueTask<PbSelfBound?> BindAsync(HttpContext context, System.Reflection.ParameterInfo parameter) =>
+        ValueTask.FromResult<PbSelfBound?>(new PbSelfBound { V = 1000 });
+}
+
 /// <summary>A service with no data, registered in DI by the test app.</summary>
 public sealed class PbClock { public string Now() => "tick"; }
 
@@ -193,6 +224,15 @@ public class PbPlainController : Controller
     [McpTool(Name = "pb_plain_paging")]
     public string Paging([ModelBinder(typeof(PbPagingBinder), Name = "p")] IPbPaging paging) => $"p{paging.Page}|q={Request.QueryString}";
 
+    /// <summary>Echoes a form model whose members are parsed from strings.</summary>
+    /// <param name="m">The model.</param>
+    /// <param name="other">A parsed form value.</param>
+    [HttpPost("pb/plain/form")]
+    [McpTool(Name = "pb_plain_form", AllowDestructive = true)]
+    public string Form([FromForm] PbFormModel m, [FromForm] PbRecId other) =>
+        $"{m.Id?.Value}|{m.Note}|{m.Inner?.Ref?.Value}|{string.Join(",", m.Ids?.Select(i => i.Value) ?? [])}|" +
+        $"{string.Join(",", m.Rows?.Select(r => r.Rid?.Value + ":" + r.N) ?? [])}|{other?.Value}";
+
     /// <summary>Echoes an explicit body next to a collection of objects.</summary>
     /// <param name="items">Items, bound only from indexed keys.</param>
     /// <param name="dto">The body.</param>
@@ -248,6 +288,8 @@ public static class PbHandlers
         app.MapPost("/pb/group/post/recId", PostRecId);
         app.MapGet("/pb/group/service", Service);
 
+        app.MapGet("/pb/lambda/selfBound", [McpTool(Name = "pb_lambda_selfBound")] [Description("Echoes a value and a self-bound (BindAsync) value.")] (int x, PbSelfBound t) => $"x={x}|v{t.V}");
+        app.MapGet("/pb/lambda/selfBoundQuery", [McpTool(Name = "pb_lambda_selfBoundQuery")] [Description("Echoes a BindAsync type taken from the query with [FromQuery].")] ([FromQuery] PbSelfBound t) => $"v{t.V}");
         app.MapGet("/pb/lambda/{id}/route", [McpTool(Name = "pb_lambda_route")] [Description("Echoes a record id from the route (minimal-API lambda).")] (PbRecId id) => $"id{id.Value}");
         app.MapGet("/pb/lambda/inherited", [McpTool(Name = "pb_lambda_inherited")] [Description("Echoes an id whose TryParse is inherited (minimal-API lambda).")] (PbInheritedId id) => $"id{id.Value}");
     }

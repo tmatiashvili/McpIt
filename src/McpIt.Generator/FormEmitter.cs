@@ -72,7 +72,7 @@ internal static class FormEmitter
             foreach (var nested in p.FormNestedClasses)
                 AppendClass(sb, nested.Name, nested.Properties, query
                     ? "Part of the query object '" + p.Name + "'."
-                    : "Part of the [FromForm] model '" + p.Name + "' that holds files.");
+                    : "Part of the [FromForm] model '" + p.Name + "' that holds files or values parsed from one string.");
         }
         return sb.ToString();
     }

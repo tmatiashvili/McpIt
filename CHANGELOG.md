@@ -24,7 +24,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   `[ApiController]`) that are parsed this way make the tool take a generated mirror of the object
   (`FilterQuery`) whose parsed members are `string`/`string[]`, whose other members are nullable
   unless required (a value left out is not sent, so the endpoint keeps its own default) and whose
-  nested objects are nested mirrors; objects without such members keep their declared type. A
+  nested objects are nested mirrors; objects without such members keep their declared type. Such
+  members of a `[FromForm]` model are string fields of its generated mirror too, sent verbatim under
+  the member's form name, also in nested objects (`Inner.Ref`) and collection items
+  (`Rows[0].Rid`); before, they kept their object schema and went out as `Id.Value=3`, which MVC
+  does not read. A
   value sent as a JSON body (an `[ApiController]` array, `[FromBody]`, a minimal-API POST array)
   keeps its declared type. C# special types, enums, `Guid`, `DateTimeOffset` and the other
   framework value types keep their own types too. Checked over Kestrel through the SDK client on
@@ -71,13 +75,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   with data keeps MCPGEN008, whose minimal-API text now says "unless its type is a registered
   service" and suggests `[FromServices]`. On POST/PUT/PATCH and on controllers such a class can be a
   real body and stays an argument; add `[FromServices]`.
+- **A minimal-API parameter whose type has a static `BindAsync` is not a tool argument**
+  ([#33](https://github.com/tmatiashvili/McpIt/issues/33)). A type with
+  `static ValueTask<T?> BindAsync(HttpContext[, ParameterInfo])` (declared, inherited or through
+  `IBindableFromHttpContext<T>`) binds itself from the whole request, ahead of a `TryParse` it also
+  has (checked on .NET 8 and .NET 10; with `[FromQuery]` ASP.NET Core uses `TryParse` instead).
+  McpIt cannot know what it reads, so such a parameter is left out of the tool and nothing is sent
+  for it; the handler gets what `BindAsync` builds from the loopback request. Before, it was sent
+  as a JSON body (with a misleading MCPGEN008 on GET/DELETE) or, with a `TryParse`, as a query
+  value `BindAsync` never read. MVC ignores `BindAsync`, so controllers are unchanged.
 
   **Manifest hashes change** for tools with a parameter parsed from one string: the fingerprint
   follows `tools/list`, as for file arguments (#23), so such a parameter is fingerprinted as
   `string` / `string[]` / `string?` (a tool taking `OrderId id` hashes like one taking
   `string id`), and a `[FromQuery]`/`[AsParameters]` object mirrored because of such members as
-  `query:<type>`. They also change for a minimal-API GET/DELETE handler method with a service class
-  and `[McpToolBody]` (the body argument is now added, as in the tool). Other hashes do not change.
+  `query:<type>`. They also change for a minimal-API GET/DELETE handler method with a service class,
+  or a handler method with a `BindAsync` class, and `[McpToolBody]` (the body argument is now added,
+  as in the tool), and for a handler method with a `BindAsync` type that also has a `TryParse` (its
+  declared type is fingerprinted, like other parameters left out of the tool). Other hashes do not change.
   The manifest generator does not see a minimal-API handler's verb and classifies by the GET rule,
   so an array of parsed values on a POST/PUT/PATCH handler method is fingerprinted as `string[]`
   while the tool takes the declared array as its body.

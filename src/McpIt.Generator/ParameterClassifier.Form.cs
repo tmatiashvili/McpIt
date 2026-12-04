@@ -113,7 +113,7 @@ public static partial class ParameterClassifier
         var classes = new List<FormMirrorClass>();
         var parts = new List<FormPart>();
         var properties = MirrorMembers(p.Type, rootOp, keyPrefix, depth: 0,
-            new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), className, parts, classes);
+            new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), className, parts, classes, endpointKind);
 
         return new ParameterModel(p.Name, modelType, ParameterSource.Form, description,
             RequiredOnly(constraints), modelDefault,
@@ -134,7 +134,8 @@ public static partial class ParameterClassifier
     //                                      item mirrors when it has files ("Items[0].Name", #30)
     // Objects and collection items count as one nesting level each, up to MaxFlattenDepth.
     private static List<FormModelProperty> MirrorMembers(ITypeSymbol type, string accessOp, string keyPrefix, int depth,
-        HashSet<ITypeSymbol> visiting, string className, List<FormPart> parts, List<FormMirrorClass> classes)
+        HashSet<ITypeSymbol> visiting, string className, List<FormPart> parts, List<FormMirrorClass> classes,
+        EndpointKind kind)
     {
         type = UnwrapNullable(type);
         var properties = new List<FormModelProperty>();
@@ -160,6 +161,14 @@ public static partial class ParameterClassifier
                 memberConstraints = RequiredOnly(memberConstraints);
                 parts.Add(new FormPart(memberKind, memberKey, access));
             }
+            else if (MemberStringType(prop.Type, kind, memberRequired) is { } stringMember)
+            {
+                // (#33) Parsed from one string by the type itself (TryParse, IParsable<T>, a
+                // TypeConverter on controllers): a string (string[] for a collection) field, sent
+                // verbatim under the member's form name.
+                memberType = stringMember;
+                parts.Add(new FormPart(FormPartKind.Field, memberKey, access));
+            }
             else if (IsSimpleScalar(prop.Type) || IsSimpleCollection(prop.Type))
             {
                 memberType = MemberType(prop.Type, memberRequired);
@@ -167,12 +176,12 @@ public static partial class ParameterClassifier
             }
             else if (nested && IsFormObject(prop.Type))
             {
-                if (HasFiles(prop.Type, visiting))
+                if (NeedsMirror(prop.Type, visiting, kind))
                 {
                     // A nested object holding files gets its own mirror class (#30).
                     var nestedClass = className + PascalCase(prop.Name);
                     var nestedProps = MirrorMembers(prop.Type, access + "?.", memberKey + ".", depth + 1, visiting,
-                        nestedClass, parts, classes);
+                        nestedClass, parts, classes, kind);
                     classes.Add(new FormMirrorClass(nestedClass, new EquatableArray<FormModelProperty>(nestedProps.ToArray())));
                     memberType = nestedClass + nullable;
                     memberConstraints = RequiredOnly(memberConstraints);
@@ -187,10 +196,10 @@ public static partial class ParameterClassifier
             else if (nested && FormCollectionItem(prop.Type) is { } item)
             {
                 var itemParts = new List<FormPart>();
-                if (HasFiles(item, visiting))
+                if (NeedsMirror(item, visiting, kind))
                 {
                     var itemClass = className + PascalCase(prop.Name) + "Item";
-                    var itemProps = MirrorMembers(item, ".", ".", depth + 1, visiting, itemClass, itemParts, classes);
+                    var itemProps = MirrorMembers(item, ".", ".", depth + 1, visiting, itemClass, itemParts, classes, kind);
                     classes.Add(new FormMirrorClass(itemClass, new EquatableArray<FormModelProperty>(itemProps.ToArray())));
                     memberType = itemClass + "[]" + nullable;
                     memberConstraints = RequiredOnly(memberConstraints);
@@ -278,20 +287,22 @@ public static partial class ParameterClassifier
         return element is not null && FileKind(element) is null && IsFormObject(element) ? element : null;
     }
 
-    // Whether a form object has file members (up to MaxFlattenDepth levels down). Such an object is
-    // mirrored, so no IFormFile reaches the schema even past the levels that are sent.
-    private static bool HasFiles(ITypeSymbol type, HashSet<ITypeSymbol> visiting) =>
-        ContainsFile(type, depth: 0, new HashSet<ITypeSymbol>(visiting, SymbolEqualityComparer.Default));
+    // Whether a form object has file members or (#33) members parsed from one string, up to
+    // MaxFlattenDepth levels down. Such an object is mirrored, so no IFormFile reaches the schema
+    // and a parsed member is a string the agent writes in its text form.
+    private static bool NeedsMirror(ITypeSymbol type, HashSet<ITypeSymbol> visiting, EndpointKind kind) =>
+        ContainsFileOrParsed(type, depth: 0, new HashSet<ITypeSymbol>(visiting, SymbolEqualityComparer.Default), kind);
 
-    private static bool ContainsFile(ITypeSymbol type, int depth, HashSet<ITypeSymbol> visiting)
+    private static bool ContainsFileOrParsed(ITypeSymbol type, int depth, HashSet<ITypeSymbol> visiting, EndpointKind kind)
     {
         type = UnwrapNullable(type);
         if (depth >= MaxFlattenDepth || !visiting.Add(type)) return false;
         foreach (var (prop, _) in BindableProperties(type, asParameters: false))
         {
             if (FileKind(prop.Type) is not null) return true;
+            if (MemberStringType(prop.Type, kind, required: true) is not null) return true;
             var inner = IsFormObject(prop.Type) ? prop.Type : FormCollectionItem(prop.Type);
-            if (inner is not null && ContainsFile(inner, depth + 1, visiting)) return true;
+            if (inner is not null && ContainsFileOrParsed(inner, depth + 1, visiting, kind)) return true;
         }
         return false;
     }

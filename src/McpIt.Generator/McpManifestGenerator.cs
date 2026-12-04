@@ -160,9 +160,10 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
             var classified = ParameterClassifier.Classify(p, route, endpointKind, classifyVerb);
             // DI / HTTP-context parameters stay in the fingerprint (unchanged hashes) but are
             // never a body: the tool leaves them out.
-            paramEntries.Add(new ManifestParamEntry(p.Name, ManifestType(p, classified)));
-            if (classified.Source is ParameterSource.Body or ParameterSource.Form &&
-                !ParameterClassifier.IsBoundOutsideRequest(p, endpointKind, classifyVerb))
+            // Their declared type is fingerprinted (#33: also a BindAsync type that has a TryParse).
+            var outside = ParameterClassifier.IsBoundOutsideRequest(p, endpointKind, classifyVerb);
+            paramEntries.Add(new ManifestParamEntry(p.Name, outside ? p.Type.ToDisplayString() : ManifestType(p, classified)));
+            if (classified.Source is ParameterSource.Body or ParameterSource.Form && !outside)
                 hasBodyParameter = true;
         }
 

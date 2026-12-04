@@ -128,7 +128,8 @@ public static partial class ParameterClassifier
     /// <summary>
     /// True for a parameter the endpoint gets from DI or the HTTP context rather than from the
     /// request data McpIt sends: [FromServices] / [FromKeyedServices], HttpContext, HttpRequest,
-    /// HttpResponse, ClaimsPrincipal, Stream, PipeReader, CancellationToken, IFormCollection, an
+    /// HttpResponse, ClaimsPrincipal, Stream, PipeReader, CancellationToken, IFormCollection, a
+    /// minimal-API type with a static BindAsync (#33), an
     /// unattributed interface that is not a collection (IOptions&lt;T&gt;, ILogger&lt;T&gt;,
     /// IServiceProvider, application services, ...) and, on minimal APIs, IEnumerable&lt;T&gt;
     /// (DI reports every IEnumerable&lt;T&gt; as a service). Such parameters are left out of the tool.
@@ -141,11 +142,33 @@ public static partial class ParameterClassifier
 
         var type = UnwrapNullable(p.Type);
         if (ContextTypes.Contains(FullName(type) ?? string.Empty)) return true;
+        if (kind == EndpointKind.MinimalApi && HasBindAsync(type)) return true;
         if (FileKind(type) is not null) return false;
         if (type.TypeKind != TypeKind.Interface) return LooksLikeService(type, kind, httpMethod);
         if (!IsCollection(type)) return true;
         return kind == EndpointKind.MinimalApi && type is INamedTypeSymbol named &&
             named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T;
+    }
+
+    // (#33) A minimal-API parameter whose type has a static BindAsync(HttpContext) or
+    // BindAsync(HttpContext, ParameterInfo) (declared, inherited, or IBindableFromHttpContext<T>)
+    // is bound by that method from the whole request, ahead of TryParse, unless a binding attribute
+    // says otherwise (checked on .NET 8 and 10; a BindAsync of the wrong shape fails at startup).
+    // The generator cannot know what it reads, so the parameter is not a tool argument and nothing
+    // is sent for it; it is not a service either. MVC ignores BindAsync.
+    private static bool HasBindAsync(ITypeSymbol type)
+    {
+        if (type is not INamedTypeSymbol named || named.TypeKind == TypeKind.Interface) return false;
+        if (named.AllInterfaces.Any(i => i.IsGenericType &&
+                i.OriginalDefinition.ToDisplayString() == "Microsoft.AspNetCore.Http.IBindableFromHttpContext<TSelf>"))
+            return true;
+        for (var t = named; t is not null && t.SpecialType != SpecialType.System_Object; t = t.BaseType)
+            if (t.GetMembers("BindAsync").OfType<IMethodSymbol>().Any(m =>
+                    m.IsStatic && m.DeclaredAccessibility == Accessibility.Public &&
+                    m.Parameters.Length is 1 or 2 &&
+                    m.Parameters[0].Type.ToDisplayString() == "Microsoft.AspNetCore.Http.HttpContext"))
+                return true;
+        return false;
     }
 
     /// <summary>

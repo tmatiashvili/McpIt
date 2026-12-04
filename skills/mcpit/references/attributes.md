@@ -71,6 +71,30 @@ stay required unless the token is `{x?}` or `{x=default}`; `[Required]`/`[BindRe
 keep a parameter required. Null values and values equal to the default are left out of the
 query string.
 
+### Where parameters are sent
+
+`[FromRoute]` (or a route-template name), `[FromQuery]`, `[FromBody]`, `[FromForm]` and
+`[AsParameters]` decide on their own. Simple values without an attribute are query values.
+Collections and objects without an attribute follow the endpoint kind (#32):
+
+- `[ApiController]` (class, base class or assembly): `T[]`, `List<T>`, `IEnumerable<T>` and objects
+  are the JSON body, on every verb.
+- Controller without `[ApiController]`: collections of simple values are repeated query keys;
+  an object's properties are flattened into query pairs, like a `[FromQuery]` object.
+- Minimal API: arrays of simple values are query values on GET/DELETE and the JSON body on
+  POST/PUT/PATCH; `List<T>` and objects are the body (a GET/DELETE handler with one fails at startup);
+  `IEnumerable<T>` comes from DI and is not a tool argument.
+- Every kind: types bound from one string (a static `TryParse`, a `[TypeConverter]` on
+  controllers, `StringValues`) are query values, written with `ToString()`.
+
+DI and HTTP-context parameters (`CancellationToken`, `[FromServices]`, `[FromKeyedServices]`,
+`HttpContext`, `HttpRequest`, `HttpResponse`, `ClaimsPrincipal`, `Stream`, `PipeReader`,
+`IFormCollection`, non-collection interfaces such as `IOptions<T>` and `ILogger<T>`) are not tool
+arguments; nothing is sent for them. An explicit `[FromBody]` is always the body that is sent.
+
+A GET/DELETE tool that sends an inferred body reports `MCPGEN008` (Info): add `[FromQuery]`, or
+`[FromBody]` to keep the body.
+
 ## `[McpToolOutput]`
 
 Shapes the endpoint's JSON response before it reaches the model. Order: project, cap, truncate.

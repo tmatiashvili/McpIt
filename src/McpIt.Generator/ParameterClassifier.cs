@@ -18,9 +18,28 @@ public static partial class ParameterClassifier
     // Formats a type exactly as Classify does for a parameter (used for [McpToolBody] types).
     internal static string FormatType(ITypeSymbol type) => type.ToDisplayString(TypeFormat);
 
-    public static ParameterModel Classify(IParameterSymbol p, string route)
+    // The generated tool's parameter type. An IEnumerable<T> parameter becomes T[] (#32): the MCP
+    // SDK binds a tool parameter whose type DI reports as a service from DI instead of the call's
+    // arguments, and IServiceProviderIsService says yes for every IEnumerable<T>, so the argument
+    // would vanish from the input schema and the endpoint would always get an empty collection.
+    private static string ToolArgumentType(IParameterSymbol p)
     {
-        var typeName = p.Type.ToDisplayString(TypeFormat);
+        if (p.Type is INamedTypeSymbol { IsGenericType: true } named &&
+            named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+        {
+            var array = FormatType(named.TypeArguments[0]) + "[]";
+            return p.Type.NullableAnnotation == NullableAnnotation.Annotated ? array + "?" : array;
+        }
+        return p.Type.ToDisplayString(TypeFormat);
+    }
+
+    /// <summary>
+    /// Classifies one endpoint parameter. <paramref name="kind"/> and <paramref name="httpMethod"/>
+    /// decide where a parameter without a binding attribute goes (#32).
+    /// </summary>
+    public static ParameterModel Classify(IParameterSymbol p, string route, EndpointKind kind, string httpMethod)
+    {
+        var typeName = ToolArgumentType(p);
         var constraints = ExtractConstraints(p);
         var description = GetDescriptionAttribute(p);
 
@@ -31,10 +50,12 @@ public static partial class ParameterClassifier
         // Complex [FromQuery] / [AsParameters] arguments are flattened into query pairs (#15).
         var asParameters = HasAttribute(p, AsParametersAttributeFqn);
         var fromQuery = FindAttribute(p, FromQueryAttributeFqn);
-        if (asParameters || (fromQuery is not null && !HasAttribute(p, FromBodyAttributeFqn)))
+        // (#32) So is an unattributed object on a controller without [ApiController].
+        var plainControllerObject = IsPlainControllerObject(p, route, kind);
+        if (asParameters || plainControllerObject || (fromQuery is not null && !HasAttribute(p, FromBodyAttributeFqn)))
         {
             var explicitName = fromQuery is null ? null : NamedString(fromQuery, "Name");
-            if (asParameters || (IsComplex(p.Type) && !IsSimpleCollection(p.Type)))
+            if (asParameters || plainControllerObject || (IsComplex(p.Type) && !IsSimpleCollection(p.Type) && !IsParseable(p.Type, kind)))
             {
                 var (flatType, flatDefault) = Optionality(p, typeName, ParameterSource.Query, route);
                 // MVC creates a complex [FromQuery] object even when no key matches, so the
@@ -56,10 +77,10 @@ public static partial class ParameterClassifier
                 WireName: string.IsNullOrEmpty(explicitName) ? null : EscapeKey(explicitName!));
         }
 
-        var source = DetermineSource(p, route);
+        var (source, inferredBody) = DetermineSource(p, route, kind, httpMethod);
         var (emittedType, defaultValue) = Optionality(p, typeName, source, route);
         return new ParameterModel(p.Name, emittedType, source, Description: description,
-            Constraints: constraints, DefaultValue: defaultValue);
+            Constraints: constraints, DefaultValue: defaultValue, InferredBody: inferredBody);
     }
 
     // ---------------------------------------------------------------------------
@@ -124,8 +145,10 @@ public static partial class ParameterClassifier
                 continue;
             }
 
+            // Collections of objects are skipped (#32 review): MVC binds them only from indexed keys
+            // (Items[0].Name), and recursing would send the collection's own properties (Capacity).
             if (!asParameters && depth + 1 < MaxFlattenDepth &&
-                prop.Type.IsReferenceType && prop.Type.TypeKind == TypeKind.Class)
+                prop.Type.IsReferenceType && prop.Type.TypeKind == TypeKind.Class && !IsCollection(prop.Type))
                 Flatten(prop.Type, access + "?.", keyPrefix + EscapeKey(name) + ".", route,
                     asParameters, depth + 1, visiting, members);
         }
@@ -319,20 +342,22 @@ public static partial class ParameterClassifier
         return null;
     }
 
-    private static ParameterSource DetermineSource(IParameterSymbol p, string route)
+    private static (ParameterSource Source, bool InferredBody) DetermineSource(
+        IParameterSymbol p, string route, EndpointKind kind, string httpMethod)
     {
         // Matches every token form ({id:int}, {id?}, {id=5}, {**id}) case-insensitively, on the
         // combined controller + action template (issue #13).
         if (RouteTokens.FindParameter(route, p.Name) is not null)
-            return ParameterSource.Route;
+            return (ParameterSource.Route, false);
 
-        var hasFromBody = p.GetAttributes().Any(a =>
-            a.AttributeClass?.ToDisplayString() == "Microsoft.AspNetCore.Mvc.FromBodyAttribute");
-        if (hasFromBody) return ParameterSource.Body;
+        if (HasAttribute(p, FromBodyAttributeFqn)) return (ParameterSource.Body, false);
 
-        if (IsComplex(p.Type)) return ParameterSource.Body;
+        // Another binding attribute ([FromHeader], [FromServices], ...): unchanged rule.
+        if (!IsUnattributed(p))
+            return (IsComplex(p.Type) ? ParameterSource.Body : ParameterSource.Query, false);
 
-        return ParameterSource.Query;
+        // No attribute: where this kind of endpoint binds it (#32).
+        return InferSource(p.Type, kind, httpMethod);
     }
 
     // ---------------------------------------------------------------------------

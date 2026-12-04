@@ -18,6 +18,7 @@ public class ToolBodyTests
         namespace Demo;
         public record ImportedOrder(string Customer, decimal Total);
         public record ImportRequest(string Source, ImportedOrder[] Orders);
+        [ApiController]
         [Route("orders")]
         public class OrdersController : ControllerBase
         {

@@ -52,6 +52,9 @@ public static class GeneratorTestHarness
             typeof(Microsoft.AspNetCore.Http.IFormFile),
             typeof(Microsoft.AspNetCore.Mvc.FromFormAttribute),
             typeof(Microsoft.AspNetCore.Mvc.BindPropertyAttribute),
+            // #32: StringValues and the HTTP-context types a handler can take.
+            typeof(Microsoft.Extensions.Primitives.StringValues),
+            typeof(Microsoft.AspNetCore.Http.HttpContext),
         };
 
         var extraRefs = extraTypes

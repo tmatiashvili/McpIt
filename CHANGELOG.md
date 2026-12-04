@@ -3,6 +3,22 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **Behavior change: request bodies are sent in camelCase by default**
+  ([#11](https://github.com/tmatiashvili/McpIt/issues/11)). With `SerializerOptions` unset, bodies
+  were serialized with the bare `System.Text.Json` defaults, so property names went out in
+  PascalCase (`{"In":true}`) while the tool's input schema told the agent camelCase
+  (`{"in":true}`). `[FromBody]` binding is case-insensitive by default, which hid this, but an
+  endpoint that matches names exactly, or a model with camelCase `[JsonPropertyName]`, got missing
+  fields. Bodies now use `JsonSerializerDefaults.Web` (camelCase), the naming the MCP SDK and
+  ASP.NET Core use. Options you set in `SerializerOptions` are used unchanged: if they start from
+  `new JsonSerializerOptions()` they still send PascalCase, so start from
+  `new JsonSerializerOptions(JsonSerializerDefaults.Web)` (the sample and README now do). An app
+  that relies on PascalCase bodies can set its own options with no naming policy.
+
 ## [1.6.1] - 2026-12-04
 
 ### Added

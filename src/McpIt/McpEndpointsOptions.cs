@@ -83,10 +83,17 @@ public sealed class McpEndpointsOptions
     public bool ThrowOnUnsuccessfulResponse { get; set; }
 
     /// <summary>
-    /// When set (typically <c>new JsonSerializerOptions { TypeInfoResolver = MyJsonContext.Default }</c>),
-    /// loopback request bodies are serialized through this options instance, making the body path
-    /// reflection-free and Native-AOT / trim safe. When <c>null</c> (the default), a reflection-based
-    /// serializer is used, which is zero-config but not AOT clean.
+    /// The JSON options loopback request bodies are serialized with. Set it to change property
+    /// naming or converters, or to make the body path reflection-free with a source-generated
+    /// context (typically
+    /// <c>new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = MyJsonContext.Default }</c>).
+    /// <para>
+    /// When <c>null</c> (the default), bodies are serialized reflectively with
+    /// <see cref="System.Text.Json.JsonSerializerDefaults.Web"/>: camelCase property names, the same
+    /// names the tool's input schema shows the agent. This is zero-config but not AOT clean. Options
+    /// you supply are used as they are, so start from <c>JsonSerializerDefaults.Web</c> to keep
+    /// camelCase; <c>new JsonSerializerOptions()</c> sends PascalCase names.
+    /// </para>
     /// </summary>
     /// <remarks>
     /// The request body is the only place McpIt serializes user data outbound. All other runtime paths

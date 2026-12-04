@@ -31,7 +31,8 @@ public interface IMcpEndpointInvoker
     /// <param name="cancellationToken">Propagated cancellation token.</param>
     /// <remarks>
     /// The default interface implementation serializes the body reflectively via
-    /// <see cref="JsonSerializer.Serialize(object?,Type,JsonSerializerOptions?)"/>, which is not
+    /// <see cref="JsonSerializer.Serialize(object?,Type,JsonSerializerOptions?)"/> with
+    /// <see cref="JsonSerializerDefaults.Web"/> (camelCase, matching the tool's input schema), which is not
     /// Native-AOT or trim safe. Supply a <see cref="McpEndpointsOptions.SerializerOptions"/> instance
     /// backed by a source-generated <c>JsonSerializerContext</c> to use the reflection-free code path
     /// in <see cref="HttpClientMcpEndpointInvoker"/>. Custom <see cref="IMcpEndpointInvoker"/>
@@ -55,7 +56,7 @@ public interface IMcpEndpointInvoker
     {
         string? jsonBody = (body is null || bodyType is null)
             ? null
-            : JsonSerializer.Serialize(body, bodyType);
+            : JsonSerializer.Serialize(body, bodyType, McpItJson.WebDefaults);
         return InvokeAsync(httpMethod, relativePath, queryString, jsonBody, cancellationToken);
     }
 }

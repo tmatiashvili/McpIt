@@ -516,7 +516,8 @@ What you can do today is keep request-body serialization off the reflection path
 // In Program.cs:
 builder.Services.AddMcpEndpoints(o =>
 {
-    o.SerializerOptions = new System.Text.Json.JsonSerializerOptions
+    // Start from JsonSerializerDefaults.Web to keep the camelCase names the tool schema shows.
+    o.SerializerOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
     {
         TypeInfoResolver = SampleJsonContext.Default
     };
@@ -527,7 +528,7 @@ builder.Services.AddMcpEndpoints(o =>
 internal partial class SampleJsonContext : JsonSerializerContext { }
 ```
 
-When `SerializerOptions` is set, the loopback request-body path calls `GetTypeInfo(bodyType)` instead of reflective `JsonSerializer.Serialize`. Omitting `SerializerOptions` falls back to reflective serialization (the zero-config default).
+When `SerializerOptions` is set, the loopback request-body path calls `GetTypeInfo(bodyType)` instead of reflective `JsonSerializer.Serialize`. Omitting `SerializerOptions` falls back to reflective serialization (the zero-config default) with `JsonSerializerDefaults.Web`, so bodies are sent in camelCase, the names the tool's input schema shows. Options you supply are used as they are: start from `JsonSerializerDefaults.Web` (as above) to keep camelCase, or set your own naming policy. `SerializerOptions` is also the way to change body naming or converters when AOT is not a concern.
 
 ---
 

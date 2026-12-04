@@ -42,7 +42,8 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     /// via <c>options.GetTypeInfo(bodyType)</c> + <c>JsonSerializer.Serialize(body, typeInfo)</c>,
     /// a path that is free of <see cref="RequiresUnreferencedCodeAttribute"/> and
     /// <see cref="RequiresDynamicCodeAttribute"/>. When <see cref="McpEndpointsOptions.SerializerOptions"/>
-    /// is null the reflective fallback is used. This override is annotated to satisfy IL2046
+    /// is null the reflective fallback is used with <see cref="JsonSerializerDefaults.Web"/>
+    /// (camelCase), the same naming as the tool's input schema. This override is annotated to satisfy IL2046
     /// (the interface member carries <see cref="RequiresUnreferencedCodeAttribute"/>).
     /// </remarks>
     [RequiresUnreferencedCode(
@@ -114,7 +115,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         "Set McpEndpointsOptions.SerializerOptions with a source-generated JsonSerializerContext " +
         "to eliminate this code path entirely.")]
     private static string SerializeBodyReflective(object body, Type bodyType)
-        => JsonSerializer.Serialize(body, bodyType);
+        => JsonSerializer.Serialize(body, bodyType, McpItJson.WebDefaults);
 
     /// <summary>
     /// Copies the configured allowlist of headers (plus <c>Authorization</c> when

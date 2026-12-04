@@ -112,6 +112,46 @@ public class RouteParameterBindingTests
     }
 
     [Theory]
+    [InlineData("files/{a}.{b}", ".", "")]
+    [InlineData("files/{a}.{b}", "", ".")]
+    [InlineData("files/{a}.{b}", "", "")]
+    [InlineData("files/{a}{b}", ".", ".")]
+    public void Dot_segment_composed_from_several_values_is_refused(string template, string a, string b)
+    {
+        var runner = GeneratedToolRunner.Compile(Usings + $$"""
+            [ApiController]
+            public class FilesController : ControllerBase
+            {
+                /// <summary>A file.</summary>
+                [HttpGet("{{template}}")]
+                [McpTool]
+                public IActionResult Get(string a, string b) => Ok();
+            }
+            """);
+
+        var ex = Assert.ThrowsAny<Exception>(() =>
+            runner.Call("Demo.Generated.FilesController_Get_Tool", new() { ["a"] = a, ["b"] = b }));
+        Assert.IsType<ModelContextProtocol.McpException>(ex.InnerException ?? ex);
+    }
+
+    [Fact]
+    public void Composed_segment_with_ordinary_values_is_sent()
+    {
+        var call = CallSingle("""
+            [ApiController]
+            public class FilesController : ControllerBase
+            {
+                /// <summary>A file.</summary>
+                [HttpGet("files/{name}.{ext}")]
+                [McpTool]
+                public IActionResult Get(string name, string ext) => Ok();
+            }
+            """, "FilesController_Get_Tool", new() { ["name"] = "report", ["ext"] = "pdf" });
+
+        Assert.Equal("files/report.pdf", call.Path);
+    }
+
+    [Theory]
     [InlineData("a/b", "api/items/a%2Fb")]
     [InlineData("../admin", "api/items/..%2Fadmin")]
     public void Normal_route_value_stays_one_escaped_segment(string value, string expected)

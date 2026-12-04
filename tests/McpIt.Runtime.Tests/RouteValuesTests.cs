@@ -55,6 +55,29 @@ public class RouteValuesTests
         Assert.Equal(expected, RouteValues.Segment("id", value));
     }
 
+    [Theory]
+    [InlineData("files/..")]
+    [InlineData("files/.")]
+    [InlineData("files/./x")]
+    [InlineData("../files")]
+    [InlineData("files/%2e%2E")]
+    [InlineData("files/%2E/x")]
+    public void Path_rejects_composed_dot_segments(string path)
+    {
+        Assert.Throws<McpException>(() => RouteValues.Path(path));
+    }
+
+    [Theory]
+    [InlineData("files/report.pdf")]
+    [InlineData("files/..a/b..")]
+    [InlineData("files/%252e%252e")]
+    [InlineData("api/pages/")]
+    [InlineData("")]
+    public void Path_accepts_ordinary_paths(string path)
+    {
+        Assert.Equal(path, RouteValues.Path(path));
+    }
+
     [Fact]
     public void Values_are_formatted_with_the_invariant_culture()
     {

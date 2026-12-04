@@ -58,6 +58,30 @@ public static class RouteValues
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Final check on the complete loopback path (before the query string): a segment can be built
+    /// from several values and literals (<c>files/{a}.{b}</c> with a = "." and b = "" gives
+    /// <c>files/..</c>), so per-value checks alone are not enough. Returns <paramref name="path"/>
+    /// unchanged when no segment is <c>.</c> or <c>..</c>, also after percent-decoding.
+    /// </summary>
+    /// <exception cref="McpException">A segment of the path is a dot segment.</exception>
+    public static string Path(string path)
+    {
+        foreach (var segment in path.Split('/'))
+        {
+            if (IsDotSegment(segment) || IsDotSegment(Decode(segment)))
+                throw new McpException(
+                    $"Invalid route values: the loopback path '{path}' contains a relative path segment ('.' or '..').");
+        }
+        return path;
+    }
+
+    private static string Decode(string segment)
+    {
+        try { return Uri.UnescapeDataString(segment); }
+        catch (UriFormatException) { return segment; }
+    }
+
     private static string Format(object? value) =>
         Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
 

@@ -408,7 +408,13 @@ public static class Emitter
         literal.Append(RouteTokens.UnescapeLiteral(template.Substring(pos)));
         if (literal.Length > 0) pieces.Add(Literal(literal.ToString()));
 
-        return pieces.Count == 0 ? "\"\"" : string.Join(" + ", pieces);
+        if (pieces.Count == 0) return "\"\"";
+        var joined = string.Join(" + ", pieces);
+        if (!routeParams.Any(p => tokens.Any(t => string.Equals(p.Name, t.Name, System.StringComparison.OrdinalIgnoreCase))))
+            return joined;
+        // Values and literals can compose a "." or ".." segment ("files/{a}.{b}" with a = "."), which
+        // HttpClient would normalize away; check the finished path too.
+        return "global::McpIt.RouteValues.Path(" + joined + ")";
     }
 
     // One route value, URL-escaped. A catch-all keeps its '/' separators so "a/b" fills two

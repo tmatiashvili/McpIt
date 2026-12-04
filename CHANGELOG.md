@@ -17,7 +17,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   level. A catch-all keeps its `/` separators, escaping each segment on its own; an optional or
   defaulted token with no value becomes empty or its route default. Route values cannot leave
   the tool's route: a `.` or `..` value or segment, and in a catch-all a backslash or a
-  percent-encoded dot, slash or backslash, is refused with a tool error (HttpClient would
+  percent-encoded dot, slash or backslash, is refused with a tool error, and so is a finished
+  path with a `.` or `..` segment composed from several values (`files/{a}.{b}`) (HttpClient would
   otherwise normalize `../../admin` into a call to another endpoint, with any forwarded
   credentials). A plain `{id}` value is always one escaped segment (`a/b` goes out as `a%2Fb`). `Guid`, `DateTimeOffset`, `TimeSpan`, `DateOnly`,
   `TimeOnly`, `Uri` and `Version` arguments are now route or query values, never a JSON body.

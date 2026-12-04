@@ -92,7 +92,8 @@ public sealed class GeneratedToolRunner
             return p.DefaultValue;
         }).ToArray();
 
-        ((Task<string>)method.Invoke(null, values)!).GetAwaiter().GetResult();
+        // Generated tools return Task<CallToolResult> (#17/#18); only the recorded request matters here.
+        ((Task)method.Invoke(null, values)!).GetAwaiter().GetResult();
         return Assert.Single(invoker.Calls);
     }
 

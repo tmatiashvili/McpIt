@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace McpIt;
@@ -92,6 +93,12 @@ public interface IMcpEndpointInvoker
     /// object-body <c>InvokeAsync</c> overload and returns its text, shaped by
     /// <paramref name="output"/>, as a successful result, as generated tools did before; a JSON
     /// answer is also returned as <c>structuredContent</c> when <paramref name="output"/> asks for it.
+    /// <para>
+    /// Both apply the tool's <see cref="McpToolOutputShape.Timeout"/> (<c>[McpTool(TimeoutSeconds)]</c>,
+    /// 1.8.0+): the token passed on is linked to <paramref name="cancellationToken"/> and also cancels
+    /// when the limit elapses, which then surfaces as an <c>McpException</c> naming the limit. A custom
+    /// invoker honours it as long as it passes the token to its HTTP call.
+    /// </para>
     /// </remarks>
     [RequiresUnreferencedCode(
         "The default body-serialization path uses JsonSerializer.Serialize(object, Type) which is " +
@@ -110,7 +117,20 @@ public interface IMcpEndpointInvoker
         McpToolOutputShape? output,
         CancellationToken cancellationToken = default)
     {
-        var text = await InvokeAsync(httpMethod, relativePath, queryString, body, bodyType, cancellationToken).ConfigureAwait(false);
+        // The tool's own limit (#27), as in HttpClientMcpEndpointInvoker: a linked token, so the MCP
+        // request's cancellation still propagates as a cancellation.
+        var limit = LoopbackTimeout.Of(output);
+        using var toolCts = LoopbackTimeout.Start(limit, cancellationToken);
+        string text;
+        try
+        {
+            text = await InvokeAsync(httpMethod, relativePath, queryString, body, bodyType, toolCts?.Token ?? cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (toolCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
+        {
+            throw new McpException(LoopbackTimeout.ToolLimitMessage(httpMethod, relativePath.TrimStart('/'), limit!.Value), ex);
+        }
         return McpToolResults.FromText(text, mediaType: null, output);
     }
 }

@@ -108,9 +108,20 @@ public static class Emitter
             """;
     }
 
-    // "null" when the tool has neither [McpToolOutput] nor an outputSchema, otherwise a
-    // McpToolOutputShape construction. The two never combine: shaping turns the outputSchema off.
+    // "null" when the tool has neither [McpToolOutput], an outputSchema nor [McpTool(TimeoutSeconds)],
+    // otherwise a McpToolOutputShape construction. Shaping and the outputSchema never combine (shaping
+    // turns the outputSchema off); the per-tool timeout (#27) is an initializer on either.
     private static string BuildOutputShapeExpression(EndpointModel model)
+    {
+        var shape = BuildShapeConstruction(model);
+        if (model.TimeoutSeconds is not { } seconds)
+            return shape;
+        return (shape == "null" ? "new global::McpIt.McpToolOutputShape(null, null, null)" : shape) +
+            " { Timeout = global::System.TimeSpan.FromSeconds(" +
+            seconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + ") }";
+    }
+
+    private static string BuildShapeConstruction(EndpointModel model)
     {
         if (model.OutputSchema is { } schema)
             return "new global::McpIt.McpToolOutputShape(null, null, null, global::McpIt.McpStructuredContent." +

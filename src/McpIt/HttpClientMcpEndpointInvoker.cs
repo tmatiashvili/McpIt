@@ -42,7 +42,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         string? jsonBody,
         CancellationToken cancellationToken = default)
     {
-        var response = await SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(jsonBody), alwaysText: true, cancellationToken)
+        var response = await SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(jsonBody), alwaysText: true, toolLimit: null, cancellationToken)
             .ConfigureAwait(false);
         ThrowIfConfigured(response);
         return response.Text ?? string.Empty;
@@ -58,7 +58,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         string? queryString,
         string? jsonBody,
         CancellationToken cancellationToken = default)
-        => SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(jsonBody), alwaysText: false, cancellationToken);
+        => SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(jsonBody), alwaysText: false, toolLimit: null, cancellationToken);
 
     /// <summary>
     /// Serializes <paramref name="body"/> like the object-body <c>InvokeAsync</c> overload, calls the
@@ -80,9 +80,21 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         object? body,
         Type? bodyType,
         CancellationToken cancellationToken = default)
+        => SendBodyAsync(httpMethod, relativePath, queryString, body, bodyType, toolLimit: null, cancellationToken);
+
+    [RequiresUnreferencedCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
+    [RequiresDynamicCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
+    private Task<McpEndpointResponse> SendBodyAsync(
+        string httpMethod,
+        string relativePath,
+        string? queryString,
+        object? body,
+        Type? bodyType,
+        TimeSpan? toolLimit,
+        CancellationToken cancellationToken)
         => body is McpFormBody form
-            ? SendCoreAsync(httpMethod, relativePath, queryString, FormContent(form), alwaysText: false, cancellationToken)
-            : SendAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
+            ? SendCoreAsync(httpMethod, relativePath, queryString, FormContent(form), alwaysText: false, toolLimit, cancellationToken)
+            : SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(SerializeBody(body, bodyType)), alwaysText: false, toolLimit, cancellationToken);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -92,6 +104,13 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     /// when <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> is on. See
     /// <see cref="McpToolResults.Create"/>. A <see cref="McpFormBody"/> body (file uploads and
     /// <c>[FromForm]</c> arguments) is sent as <c>multipart/form-data</c>.
+    /// <para>
+    /// A <see cref="McpToolOutputShape.Timeout"/> (<c>[McpTool(TimeoutSeconds)]</c>) limits this call
+    /// through a token linked to <paramref name="cancellationToken"/>; when it elapses the call is
+    /// abandoned with an <c>McpException</c> naming the limit. <see cref="McpEndpointsOptions.Timeout"/>
+    /// (the <c>HttpClient</c> timeout) stays the upper bound. Cancelling <paramref name="cancellationToken"/>
+    /// (the MCP request) still surfaces as an <see cref="OperationCanceledException"/>.
+    /// </para>
     /// </remarks>
     [RequiresUnreferencedCode(
         "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
@@ -110,7 +129,8 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         McpToolOutputShape? output,
         CancellationToken cancellationToken = default)
     {
-        var response = await SendAsync(httpMethod, relativePath, queryString, body, bodyType, cancellationToken)
+        var response = await SendBodyAsync(httpMethod, relativePath, queryString, body, bodyType,
+                LoopbackTimeout.Of(output), cancellationToken)
             .ConfigureAwait(false);
         ThrowIfConfigured(response);
         return McpToolResults.Create(response, output, _options);
@@ -156,7 +176,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     private async Task<string> InvokeFormAsync(
         string httpMethod, string relativePath, string? queryString, McpFormBody form, CancellationToken cancellationToken)
     {
-        var response = await SendCoreAsync(httpMethod, relativePath, queryString, FormContent(form), alwaysText: true, cancellationToken)
+        var response = await SendCoreAsync(httpMethod, relativePath, queryString, FormContent(form), alwaysText: true, toolLimit: null, cancellationToken)
             .ConfigureAwait(false);
         ThrowIfConfigured(response);
         return response.Text ?? string.Empty;
@@ -314,16 +334,6 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         CopyHeader(incoming, request, XRealIp);
     }
 
-    private static string FormatDuration(TimeSpan t)
-    {
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
-        if (t.TotalSeconds < 1)
-            return ((int)t.TotalMilliseconds).ToString(inv) + " ms";
-        if (t.TotalMinutes >= 1 && t.Seconds == 0 && t.Milliseconds == 0)
-            return ((long)t.TotalMinutes).ToString(inv) + " min";
-        return t.TotalSeconds.ToString("0.###", inv) + " s";
-    }
-
     private static void CopyHeader(IHeaderDictionary incoming, HttpRequestMessage request, string name)
     {
         if (incoming.TryGetValue(name, out var values) && values.Count > 0)
@@ -353,7 +363,8 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     /// Shared HTTP dispatch core. Every public entry point funnels here after body serialization.
     /// Preserves the Wave-2 OpenTelemetry activity instrumentation. With <paramref name="alwaysText"/>
     /// the body is always decoded as text (the legacy string API); otherwise only textual media types
-    /// are (see <see cref="McpEndpointResponse.IsTextMediaType"/>).
+    /// are (see <see cref="McpEndpointResponse.IsTextMediaType"/>). <paramref name="toolLimit"/> is the
+    /// tool's own time limit (#27), applied through a token linked to <paramref name="cancellationToken"/>.
     /// </summary>
     private async Task<McpEndpointResponse> SendCoreAsync(
         string httpMethod,
@@ -361,6 +372,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         string? queryString,
         Func<HttpContent?> createContent,
         bool alwaysText,
+        TimeSpan? toolLimit,
         CancellationToken cancellationToken)
     {
         var baseUrl = ResolveBaseUrl();
@@ -386,20 +398,25 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
 
         ForwardHeaders(request);
 
+        // The tool's own limit (#27): a linked token, so the MCP request's cancellation still flows
+        // through and the HttpClient timeout stays the upper bound.
+        using var toolCts = LoopbackTimeout.Start(toolLimit, cancellationToken);
+
         HttpResponseMessage response;
         try
         {
-            response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            response = await _http.SendAsync(request, toolCts?.Token ?? cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Not the caller's cancellation, so HttpClient.Timeout elapsed. Without this the agent
-            // sees only "An error occurred invoking"; McpException's message is passed to the client.
+            // Not the caller's cancellation, so the tool's limit or HttpClient.Timeout elapsed. Without
+            // this the agent sees only "An error occurred invoking"; McpException's message is passed
+            // to the client.
             activity?.SetStatus(ActivityStatusCode.Error, "timeout");
             throw new McpException(
-                $"The endpoint call {httpMethod} /{path} did not answer within {FormatDuration(_http.Timeout)} " +
-                "(McpEndpointsOptions.Timeout) and was abandoned. The endpoint may still complete it: " +
-                "check its effect before retrying a call that changes data.",
+                toolCts is { IsCancellationRequested: true }
+                    ? LoopbackTimeout.ToolLimitMessage(httpMethod, path, toolLimit!.Value)
+                    : LoopbackTimeout.ClientLimitMessage(httpMethod, path, _http.Timeout, toolLimit),
                 ex);
         }
 

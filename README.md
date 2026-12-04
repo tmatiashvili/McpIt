@@ -162,6 +162,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
   public ActionResult<OrderDetail> GetOrderLines(int id) { ... }
   ```
 
+- **Output schema and structured content.** An action with a typed result (`Task<Order>`, `ActionResult<Order>`, `Ok<Order>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult`) lists `Order` as the tool's `outputSchema`, and its JSON answer comes back as `structuredContent` as well as text. Opt out with `[McpTool(StructuredOutput = false)]`. See [Output schema and structured content](#output-schema-and-structured-content).
 - **Declared request body with `[McpToolBody]`.** An action that reads `Request.Body` itself (no `[FromBody]` parameter) declares its body type so the tool still gets a typed `body` argument and sends it as JSON. See [Actions that read the request body themselves](#actions-that-read-the-request-body-themselves).
 - **Per-tool auth scope gate.** `[McpTool(RequiredScope = "orders:write")]` makes the generated tool verify the caller's OAuth scope before the loopback call. A denied check returns a structured JSON error without invoking the endpoint. See [Per-tool auth scope gate](#per-tool-auth-scope-gate).
 - **Tool-manifest integrity hash.** At compile time, `McpManifestGenerator` emits `McpIt.Generated.McpItManifest` with `AggregateHash`, `Json`, and `ToolNames`. `app.MapMcpManifest(McpIt.Generated.McpItManifest.Json)` serves it at `GET /mcp/manifest`. Snapshot the hash in CI to detect drift in tool names, descriptions, verbs, routes and parameter types. See [Tool-manifest integrity hash](#tool-manifest-integrity-hash).
@@ -287,6 +288,8 @@ When the check fails, the tool returns a JSON error:
 ```json
 {"error":"forbidden","tool":"cancelOrder","requiredScope":"orders:write"}
 ```
+
+For a tool with an [output schema](#output-schema-and-structured-content), this text is returned as an error result (`isError: true`), since it does not match the schema.
 
 The runtime helper that the generated code calls is `McpIt.McpScopeGuard`:
 
@@ -429,6 +432,42 @@ public IEnumerable<Order> ListOrders() { ... }
 ```
 
 Given a response like `{ "id": 1, "customer": { "name": "Ada", "email": "..." }, "lines": [{ "sku": "A1", "qty": 2 }] }`, the projected output is `{ "id": 1, "customer": { "name": "Ada" }, "lines": [{ "sku": "A1" }] }`. The `email` and `qty` fields never reach the model.
+
+---
+
+## Output schema and structured content
+
+Since MCP protocol 2025-06-18 a tool can declare an `outputSchema` and return `structuredContent`, so clients can rely on the shape of the answer instead of parsing text. McpIt does this for every tool whose success type it can tell:
+
+| Endpoint returns | Output schema |
+|---|---|
+| `T`, `Task<T>`, `ValueTask<T>`, `ActionResult<T>`, `Task<ActionResult<T>>` | `T` |
+| `Ok<T>`, `Created<T>`, `Accepted<T>`, `Results<Ok<T>, NotFound, ...>` (minimal APIs) | `T` (when exactly one typed 2xx result) |
+| `IActionResult`, `ActionResult`, `IResult` with `[ProducesResponseType(typeof(T), 200)]`, `[ProducesResponseType<T>(201)]` or `[Produces(typeof(T))]` | `T` (the 200 entry, else the single 2xx type) |
+| `IActionResult` / `IResult` without those, `void`, `Task` | none |
+
+`T` must be an object (your class, record or struct) or a collection of anything (`List<T>`, `T[]`, `IEnumerable<T>`, ...). MCP structured content must be an object, so a collection is listed and returned as `{"result": [...]}`, the convention the MCP C# SDK uses. Strings, numbers, dates, `Guid`, `byte[]`, streams and file results, dictionaries, `object`, `JsonElement`, abstract types and types with `[JsonConverter]`/`[JsonPolymorphic]` get no output schema, because McpIt cannot promise their JSON is an object the schema describes.
+
+```csharp
+/// <summary>Gets an order by id.</summary>
+[HttpGet("{id}")]
+[McpTool]
+public async Task<ActionResult<Order>> GetOrder(int id) { ... }
+```
+
+`tools/list` shows `"outputSchema": {"type":"object","properties":{"id":...,"status":...}}`, and a call returns
+
+```json
+{"content":[{"type":"text","text":"{\"id\":7,\"status\":\"paid\"}"}],"structuredContent":{"id":7,"status":"paid"}}
+```
+
+The schema is built by the MCP SDK from `typeof(T)` (`[McpServerTool(UseStructuredContent = true, OutputSchemaType = typeof(T))]` on the generated tool) with the same serializer options and schema generation as the input schema, camelCase by default, matching ASP.NET Core's JSON output. If your API uses other JSON naming, pass matching options to `WithTools...(serializerOptions)` or opt out.
+
+- **Text is still there.** The text block holds the same JSON for clients that ignore `structuredContent`.
+- **What gets no `structuredContent`:** error answers (`isError: true`), binary answers, non-JSON answers, a `204 No Content`, and a JSON answer of the wrong kind (an array where an object was declared). Those are returned as before. A `RequiredScope` denial of a tool with an output schema is an error result.
+- **`[McpToolOutput]` turns it off.** Projected or truncated answers no longer match `T`, so a tool with `Fields`, `MaxItems` or `MaxLength` lists no output schema and returns text only.
+- **Opt out** with `[McpTool(StructuredOutput = false)]` for endpoints whose answers vary in shape. On a controller class it sets the default for its actions; an action that sets it wins.
+- **Native AOT:** the SDK creates the schema when tools are registered. Where reflection-based JSON is disabled, add the result types to the `JsonSerializerContext` you pass to the SDK's `WithTools...` call (as for `[FromBody]` input types), or opt out.
 
 ---
 

@@ -77,7 +77,8 @@ public interface IMcpEndpointInvoker
     /// status, reason and body (see <see cref="McpEndpointsOptions.ErrorDetail"/>). The default
     /// implementation, used by custom invokers written before this member existed, calls the
     /// object-body <c>InvokeAsync</c> overload and returns its text, shaped by
-    /// <paramref name="output"/>, as a successful result, as generated tools did before.
+    /// <paramref name="output"/>, as a successful result, as generated tools did before; a JSON
+    /// answer is also returned as <c>structuredContent</c> when <paramref name="output"/> asks for it.
     /// </remarks>
     [RequiresUnreferencedCode(
         "The default body-serialization path uses JsonSerializer.Serialize(object, Type) which is " +
@@ -97,6 +98,6 @@ public interface IMcpEndpointInvoker
         CancellationToken cancellationToken = default)
     {
         var text = await InvokeAsync(httpMethod, relativePath, queryString, body, bodyType, cancellationToken).ConfigureAwait(false);
-        return McpToolResults.Text(output is null ? text : output.Apply(text));
+        return McpToolResults.FromText(text, mediaType: null, output);
     }
 }

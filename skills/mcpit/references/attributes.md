@@ -3,7 +3,7 @@
 ## `[McpTool]`
 
 On a controller action, a named minimal-API handler method, or an inline lambda. On a controller
-class it only sets defaults (`NamePrefix`, `Category`) for that class's annotated actions and
+class it only sets defaults (`NamePrefix`, `Category`, `StructuredOutput`) for that class's annotated actions and
 exposes nothing by itself.
 
 | Property | Purpose |
@@ -16,6 +16,23 @@ exposes nothing by itself.
 | `Category` | 1.5.0+. Grouping for search and discovery. Class-level value is the default. |
 | `Keywords` | 1.5.0+. Synonyms an agent or user might use, e.g. `new[] { "purchase", "checkout" }`. |
 | `Priority` | 1.5.0+. Tie-break in `search_tools` ranking. Negative values demote. |
+| `StructuredOutput` | Unreleased. Default `true`: a typed result lists `outputSchema` and returns `structuredContent` (see below). Set `false` for endpoints whose answers vary in shape. Class-level value is the default. |
+
+### Output schema and structured content (unreleased)
+
+The tool lists the endpoint's success type `T` as its `outputSchema` and returns a 2xx JSON
+answer as `structuredContent` next to the text block, when `T` comes from:
+
+- the return type: `T`, `Task<T>`, `ValueTask<T>`, `ActionResult<T>`, minimal-API `Ok<T>`,
+  `Created<T>`, `Accepted<T>`, or `Results<...>` with exactly one typed 2xx result;
+- for `IActionResult` / `ActionResult` / `IResult`: `[ProducesResponseType(typeof(T), 2xx)]`,
+  `[ProducesResponseType<T>(2xx)]` or `[Produces(typeof(T))]` on the action or controller.
+
+`T` must be an object (your class, record or struct) or a collection; a collection is listed and
+returned as `{"result": [...]}`. No schema for strings, primitives, dates, `byte[]`, streams, file
+results, dictionaries, `object`, `JsonElement`, abstract or `[JsonConverter]`/`[JsonPolymorphic]`
+types, or when `[McpToolOutput]` shaping is set. Errors, binary, non-JSON and wrong-kind answers
+carry no `structuredContent`.
 
 ### Safety hints from HTTP verbs
 
@@ -62,6 +79,9 @@ Malformed JSON passes through untouched.
 | `Fields` | Keep only these properties. Supports dot paths (`"customer.name"`) and array markers (`"lines[].sku"`). When the root is an array, applied to each element. |
 | `MaxItems` | When the response root is an array, keep the first N elements. Does not cap nested arrays. |
 | `MaxLength` | Truncate the final string to N characters. |
+
+Any shaping turns the tool's `outputSchema` / `structuredContent` off, since the shaped answer no
+longer matches the result type.
 
 ## `[McpToolBody]`
 

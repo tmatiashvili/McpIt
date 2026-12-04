@@ -1,5 +1,7 @@
 using System;
+using System.Buffers;
 using System.Globalization;
+using System.Text.Json;
 using ModelContextProtocol.Protocol;
 
 namespace McpIt;
@@ -17,6 +19,11 @@ public static class McpToolResults
     ///   <item>non-2xx: an error result (<c>isError: true</c>) whose text is
     ///   <see cref="FormatError"/>;</item>
     ///   <item>2xx text or JSON: one text block, shaped by <paramref name="output"/> when given;</item>
+    ///   <item>2xx JSON when <paramref name="output"/> asks for <see cref="McpToolOutputShape.StructuredContent"/>
+    ///   and sets no shaping: the text block plus the parsed answer as <c>structuredContent</c>, an
+    ///   object as it is (<see cref="McpStructuredContent.Object"/>) or an array wrapped as
+    ///   <c>{"result": [...]}</c> (<see cref="McpStructuredContent.Array"/>). An answer of another kind
+    ///   is returned as text only;</item>
     ///   <item>2xx <c>image/*</c>: an image block (base64 data and MIME type);</item>
     ///   <item>2xx <c>audio/*</c>: an audio block;</item>
     ///   <item>2xx other binary content (PDF, office formats, <c>application/octet-stream</c>): an
@@ -38,9 +45,72 @@ public static class McpToolResults
             return Error(FormatError(response, options));
 
         if (response.Text is { } text)
-            return Text(output is null ? text : output.Apply(text));
+            return FromText(text, response.MediaType, output);
 
         return Binary(response, options);
+    }
+
+    // A successful text answer: shaped text, or the text plus structuredContent (#22).
+    internal static CallToolResult FromText(string text, string? mediaType, McpToolOutputShape? output)
+    {
+        if (output is null)
+            return Text(text);
+        if (output.HasShaping || output.StructuredContent == McpStructuredContent.None)
+            return Text(output.Apply(text));
+
+        var structured = ParseStructuredContent(text, mediaType, output.StructuredContent);
+        return structured is null
+            ? Text(text)
+            : new CallToolResult { Content = [new TextContentBlock { Text = text }], StructuredContent = structured };
+    }
+
+    // Parses a JSON answer into the structuredContent the tool's outputSchema describes, or null when
+    // the answer is not JSON or not of the expected kind. Uses JsonDocument and Utf8JsonWriter only,
+    // so it stays reflection-free (Native AOT).
+    private static JsonElement? ParseStructuredContent(string text, string? mediaType, McpStructuredContent kind)
+    {
+        if (!IsJsonMediaType(mediaType) || string.IsNullOrWhiteSpace(text))
+            return null;
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (kind == McpStructuredContent.Object && root.ValueKind == JsonValueKind.Object)
+                return root.Clone();
+            if (kind != McpStructuredContent.Array || root.ValueKind != JsonValueKind.Array)
+                return null;
+
+            var buffer = new ArrayBufferWriter<byte>(text.Length + 16);
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartObject();
+                writer.WritePropertyName("result");
+                root.WriteTo(writer);
+                writer.WriteEndObject();
+            }
+            using var wrapped = JsonDocument.Parse(buffer.WrittenMemory);
+            return wrapped.RootElement.Clone();
+        }
+    }
+
+    // No media type (unknown, as from a custom invoker), application/json or any +json type.
+    private static bool IsJsonMediaType(string? mediaType)
+    {
+        if (string.IsNullOrEmpty(mediaType))
+            return true;
+        var mt = mediaType!.Trim();
+        return mt.Equals("application/json", StringComparison.OrdinalIgnoreCase) ||
+            mt.EndsWith("+json", StringComparison.OrdinalIgnoreCase);
     }
 
     private static CallToolResult Binary(McpEndpointResponse response, McpEndpointsOptions options)

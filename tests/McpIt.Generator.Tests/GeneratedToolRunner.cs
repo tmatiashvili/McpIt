@@ -3,6 +3,7 @@ using System.Text.Json;
 using McpIt;
 using Microsoft.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace McpIt.Generator.Tests;
@@ -65,6 +66,17 @@ public sealed class GeneratedToolRunner
         return tool.ProtocolTool.InputSchema;
     }
 
+    /// <summary>The MCP output schema the SDK builds for the generated tool (#22); null when it has none.</summary>
+    public JsonElement? OutputSchema(string generatedTypeName)
+    {
+        var services = new ServiceCollection()
+            .AddSingleton<IMcpEndpointInvoker>(_ => throw new NotSupportedException())
+            .BuildServiceProvider();
+        var tool = McpServerTool.Create(
+            InvokeMethod(generatedTypeName), target: null, new McpServerToolCreateOptions { Services = services });
+        return tool.ProtocolTool.OutputSchema;
+    }
+
     public string[] Required(string generatedTypeName)
     {
         var schema = Schema(generatedTypeName);
@@ -95,6 +107,36 @@ public sealed class GeneratedToolRunner
         // Generated tools return Task<CallToolResult> (#17/#18); only the recorded request matters here.
         ((Task)method.Invoke(null, values)!).GetAwaiter().GetResult();
         return Assert.Single(invoker.Calls);
+    }
+
+    /// <summary>
+    /// Calls the generated tool with an invoker that answers <paramref name="response"/> and builds
+    /// the result with <see cref="McpToolResults.Create"/>, as <see cref="HttpClientMcpEndpointInvoker"/> does.
+    /// </summary>
+    public CallToolResult CallWithResponse(string generatedTypeName, McpEndpointResponse response,
+        Dictionary<string, object?>? args = null)
+    {
+        args ??= new Dictionary<string, object?>();
+        var invoker = new AnsweringInvoker(response);
+        var method = InvokeMethod(generatedTypeName);
+        var values = method.GetParameters().Select(p =>
+        {
+            if (p.ParameterType == typeof(IMcpEndpointInvoker)) return invoker;
+            if (p.ParameterType == typeof(CancellationToken)) return CancellationToken.None;
+            if (args.TryGetValue(p.Name!, out var v)) return v;
+            return p.DefaultValue;
+        }).ToArray();
+        return ((Task<CallToolResult>)method.Invoke(null, values)!).GetAwaiter().GetResult();
+    }
+
+    private sealed class AnsweringInvoker(McpEndpointResponse response) : IMcpEndpointInvoker
+    {
+        public Task<string> InvokeAsync(string httpMethod, string relativePath, string? queryString,
+            string? jsonBody, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<CallToolResult> InvokeToolAsync(string httpMethod, string relativePath, string? queryString,
+            object? body, Type? bodyType, McpToolOutputShape? output, CancellationToken cancellationToken = default)
+            => Task.FromResult(McpToolResults.Create(response, output, new McpEndpointsOptions()));
     }
 
     private sealed class RecordingInvoker : IMcpEndpointInvoker

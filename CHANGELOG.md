@@ -41,6 +41,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   (split on camelCase and kebab-case) and indexes it at description weight. It is used for
   ranking only; clients still see no description. "find a booking by its number" can now find a
   description-less `searchReservations` with a `reservationNumber` parameter.
+- **Typed results list an `outputSchema` and return `structuredContent`**
+  ([#22](https://github.com/tmatiashvili/McpIt/issues/22)). A tool whose endpoint returns `T`,
+  `Task<T>`, `ActionResult<T>`, `Ok<T>` / `Results<Ok<T>, ...>`, or an `IActionResult` / `IResult`
+  with `[ProducesResponseType(typeof(T), 2xx)]` (also `[ProducesResponseType<T>]` and
+  `[Produces(typeof(T))]`) now lists `T` as its `outputSchema`, built by the MCP SDK
+  (`[McpServerTool(UseStructuredContent = true, OutputSchemaType = typeof(T))]`) with the same
+  JSON schema generation as the input schema. A 2xx JSON answer is returned as `structuredContent`
+  next to the unchanged text block. A collection `T` is listed and returned as
+  `{"result": [...]}`, as the SDK does for non-object results. No schema is listed for strings,
+  primitives, dates, `byte[]`, streams, file results, dictionaries, `object`/`JsonElement`, an
+  `IActionResult` without `[ProducesResponseType]`, or tools with `[McpToolOutput]` shaping (a
+  shaped answer no longer matches the type). Errors, binary answers and answers of the wrong kind
+  (non-JSON, or an array where an object was declared) carry no `structuredContent`. On by
+  default; opt out with `[McpTool(StructuredOutput = false)]` on an action or, as a default, on a
+  controller. The `RequiredScope` denial of a tool with an `outputSchema` is now an error result
+  (`isError: true`), since it carries no `structuredContent`. Public API: `McpStructuredContent`,
+  `McpToolOutputShape(maxLength, fields, maxItems, structuredContent)`,
+  `McpToolOutputShape.StructuredContent` and `HasShaping`. The manifest hash does not cover output
+  schemas, so existing snapshots are unchanged.
 
 ### Changed
 

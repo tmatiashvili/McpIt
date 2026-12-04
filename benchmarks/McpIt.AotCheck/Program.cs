@@ -19,6 +19,7 @@ using System.Text.Json.Serialization;
 //      JsonSerializerContext via McpEndpointsOptions.SerializerOptions.
 //      NOTE: zero-config AOT is impossible; this test exercises the CONTEXT-BACKED path.
 //   5. McpToolResults.Create -- builds text, image, embedded-resource and isError tool results.
+//   6. McpToolResults.Create with McpStructuredContent -- structuredContent for object/array answers.
 
 // 1. OutputShaper.Shape: project an object to a subset of top-level fields.
 const string productJson =
@@ -104,6 +105,18 @@ var error = McpToolResults.Create(
 Console.WriteLine(
     $"results:    text={okText.Content[0].Type} image={image.Content[0].Type} pdf={pdf.Content[0].Type} " +
     $"error={error.IsError} ({McpToolResults.FormatError(new McpEndpointResponse { StatusCode = 404 }, resultOptions)})");
+
+// 6. Structured content (#22): a JSON object answer, and a JSON array answer wrapped as
+//    {"result": [...]}, parsed with JsonDocument/Utf8JsonWriter only (reflection-free).
+var structuredObject = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "application/json", Text = productJson },
+    new McpToolOutputShape(null, null, null, McpStructuredContent.Object), resultOptions);
+var structuredArray = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "application/json", Text = arrayJson },
+    new McpToolOutputShape(null, null, null, McpStructuredContent.Array), resultOptions);
+Console.WriteLine(
+    $"structured: object={structuredObject.StructuredContent?.GetProperty("id")} " +
+    $"array={structuredArray.StructuredContent?.GetProperty("result").GetArrayLength()}");
 
 // Source-generated context covering the AotBodySample type used in section 4 above.
 // The [JsonSerializable] attribute triggers the STJ source generator at compile time,

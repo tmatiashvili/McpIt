@@ -87,6 +87,11 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
                   MaxItems = 20, MaxLength = 4000)]
    ```
 
+   Typed results (`Task<Order>`, `ActionResult<Order>`, `[ProducesResponseType(typeof(Order), 200)]`)
+   give the tool an `outputSchema` and return the JSON as `structuredContent` too (unreleased).
+   Shaping turns that off; so does `[McpTool(StructuredOutput = false)]`, for endpoints whose
+   answers vary in shape.
+
 7. **Handle auth.** If the endpoints require authentication, the loopback call arrives
    unauthenticated by default and gets 401. See
    [references/auth-and-security.md](references/auth-and-security.md) before changing anything:

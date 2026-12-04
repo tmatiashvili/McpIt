@@ -51,9 +51,10 @@ public static class McpToolSearchExtensions
     /// and <c>call_tool</c> add request filters to <c>McpServerOptions.Filters</c>, placed first
     /// in their pipelines.
     /// <para>
-    /// Dynamic mode (1.8.0+) keeps one bounded set of found tools per MCP session, keyed by the
-    /// session id and dropped when the SDK's session run loop ends (it wraps
-    /// <c>HttpServerTransportOptions.RunSessionHandler</c>). After a search that changes the set,
+    /// Dynamic mode (1.8.0+) keeps one bounded set of found tools per live MCP session, keyed by
+    /// the session id, registered when the SDK starts the session's run loop and dropped when it
+    /// ends (it wraps <c>HttpServerTransportOptions.RunSessionHandler</c>); at most 10,000 sessions
+    /// are tracked, and sessions beyond that get the search-only list. After a search that changes the set,
     /// <c>search_tools</c> sends <c>notifications/tools/list_changed</c> to that session. It also
     /// sets <c>tools.listChanged</c> in the server capabilities and validates that the HTTP
     /// transport is not stateless.
@@ -183,15 +184,20 @@ public static class McpToolSearchExtensions
             .Validate(o => !o.Stateless, StatelessDynamicMessage)
             .ValidateOnStart();
 
-        // Forget a session's list when the SDK's session run loop ends (session deleted, idle
-        // timeout, shutdown). PostConfigure wraps whatever handler the app set, or the SDK default
-        // (McpServer.RunAsync). RunSessionHandler is experimental in SDK 1.4.0 (MCPEXP002).
+        // Track exactly the live sessions: register when the SDK starts a session's run loop and
+        // forget it when the loop ends (session deleted, idle timeout, shutdown). Searches never
+        // create entries, so nothing outlives its session. PostConfigure wraps whatever handler
+        // the app set, or the SDK default (McpServer.RunAsync). RunSessionHandler is experimental
+        // in SDK 1.4.0 (MCPEXP002).
         services.PostConfigure<HttpServerTransportOptions>(o =>
         {
 #pragma warning disable MCPEXP002
             var inner = o.RunSessionHandler;
             o.RunSessionHandler = async (context, server, cancellationToken) =>
             {
+                // False when the table is full (or the id is already tracked): this session then
+                // gets the search-only list, and must not remove an entry it does not own.
+                var tracked = sessions.Begin(server.SessionId);
                 try
                 {
                     if (inner is not null)
@@ -201,7 +207,8 @@ public static class McpToolSearchExtensions
                 }
                 finally
                 {
-                    sessions.Remove(server.SessionId);
+                    if (tracked)
+                        sessions.End(server.SessionId);
                 }
             };
 #pragma warning restore MCPEXP002

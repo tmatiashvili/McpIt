@@ -770,7 +770,8 @@ builder.Services.AddMcpServer()
 ```
 
 - Each session has its own set: one client's searches never change another client's list. A search that only finds tools already in the set sends no notification.
-- The set lives in memory, keyed by the MCP session id, and is dropped when the session ends (deleted by the client, idle timeout, shutdown). McpIt wraps `HttpServerTransportOptions.RunSessionHandler` for that, calling your own handler if you set one. Transports without a session id, such as stdio, are one session per process.
+- The set lives in memory, keyed by the MCP session id, and only live sessions are tracked: McpIt wraps `HttpServerTransportOptions.RunSessionHandler` (calling your own handler if you set one) to register a session when it starts and drop it when it ends (deleted by the client, idle timeout, shutdown). A search from a session that already ended, or with an id that was never started, changes nothing. Transports without a session id, such as stdio, are one session per process, registered on first use.
+- At most 10,000 sessions are tracked at once (the SDK's default `MaxIdleSessionCount`). Past that, a new session gets the plain search-only list; live sessions are never evicted to make room.
 - It needs stateful sessions. With `WithHttpTransport(o => o.Stateless = true)` the server fails at startup (an `OptionsValidationException` from `MapMcp` or host start) that names the conflict. Use `SearchOnly` for stateless servers. With several server instances behind a load balancer, keep a session on one instance; the found-tool set is not shared between instances.
 - The server advertises the `tools.listChanged` capability. Only hidden catalog tools that are registered on the server can join the list, and calls still go through the normal `tools/call` pipeline and filters.
 - Clients that ignore `list_changed` behave as in search-only mode: they can still call any found tool by name or through `call_tool`.

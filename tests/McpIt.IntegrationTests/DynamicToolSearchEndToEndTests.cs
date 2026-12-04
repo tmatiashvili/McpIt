@@ -179,6 +179,8 @@ public sealed class DynamicToolSearchEndToEndTests : IAsyncLifetime
     public async Task Session_state_is_dropped_when_the_session_ends()
     {
         var (client, changes) = await ConnectAsync();
+        // Tracked from the session's start, not from its first search.
+        Assert.Equal(1, Sessions.Count);
         await SearchAsync(client, "cancel order", limit: 1);
         await changes.WaitForAsync(1);
         Assert.Equal(1, Sessions.Count);

@@ -264,7 +264,7 @@ Mark the endpoint with `[McpTool(AlwaysListed = true)]` (1.8.0+). `WithToolSearc
 
 ### Can a tool found with `search_tools` show up in `tools/list`?
 
-Yes, with `o.Mode = ToolSearchMode.Dynamic` (1.8.0+). After each search the found tools join that session's `tools/list` and the server sends `notifications/tools/list_changed`, so the client refreshes its list and sees each tool with its own schema and annotations. Each session keeps at most `o.MaxDiscoveredTools` found tools (default 20, least recently found leaves first), and other sessions are not affected. It needs stateful sessions: with `WithHttpTransport(o => o.Stateless = true)` the server fails at startup with a message saying so; use `SearchOnly` there. The per-session set is kept in memory and dropped when the session ends.
+Yes, with `o.Mode = ToolSearchMode.Dynamic` (1.8.0+). After each search the found tools join that session's `tools/list` and the server sends `notifications/tools/list_changed`, so the client refreshes its list and sees each tool with its own schema and annotations. Each session keeps at most `o.MaxDiscoveredTools` found tools (default 20, least recently found leaves first), and other sessions are not affected. It needs stateful sessions: with `WithHttpTransport(o => o.Stateless = true)` the server fails at startup with a message saying so; use `SearchOnly` there. The per-session set is kept in memory for live sessions only (registered when the session starts, dropped when it ends), for at most 10,000 sessions at once; beyond that a new session gets the search-only list.
 
 
 ---

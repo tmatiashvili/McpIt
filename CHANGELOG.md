@@ -21,10 +21,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   and lost the tool's own schema and annotations. `ToolSearchMode.Dynamic` starts with the
   search-only list; each `search_tools` call adds the tools it found to that session's list and
   sends the session `notifications/tools/list_changed`. The set is bounded per session by
-  `McpToolSearchOptions.MaxDiscoveredTools` (default 20, least recently found evicted), kept in
-  memory by MCP session id, and dropped when the session ends (McpIt wraps
-  `HttpServerTransportOptions.RunSessionHandler`, calling the app's own handler). Other sessions are
-  not affected. The server advertises `tools.listChanged`. Stateless HTTP
+  `McpToolSearchOptions.MaxDiscoveredTools` (default 20, least recently found evicted) and kept in
+  memory by MCP session id for live sessions only: McpIt wraps
+  `HttpServerTransportOptions.RunSessionHandler` (calling the app's own handler) to register a
+  session when it starts and drop it when it ends, and searches never create entries, so a search
+  that finishes after its session ended leaves nothing behind. At most 10,000 sessions are tracked;
+  beyond that new sessions get the search-only list and live ones are kept. Other sessions are not
+  affected. The server advertises `tools.listChanged`. Stateless HTTP
   (`HttpServerTransportOptions.Stateless = true`) is rejected at startup with an
   `OptionsValidationException` that names the conflict. Only hidden catalog tools registered on the
   server can join a list; `tools/call` and its filters are unchanged.

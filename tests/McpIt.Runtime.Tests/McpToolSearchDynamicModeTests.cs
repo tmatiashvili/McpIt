@@ -44,6 +44,8 @@ public class McpToolSearchDynamicModeTests
     public void Sessions_keep_the_most_recently_found_tools_up_to_the_bound()
     {
         var sessions = new McpToolSearchSessions(new HashSet<string>(["a", "b", "c", "d"]), maxPerSession: 2);
+        sessions.Begin("s1");
+        sessions.Begin("s2");
 
         Assert.True(sessions.Discover("s1", ["a"], AllRegistered));
         Assert.True(sessions.Discover("s1", ["b"], AllRegistered));
@@ -62,10 +64,11 @@ public class McpToolSearchDynamicModeTests
     public void Sessions_only_take_hidden_registered_catalog_tools()
     {
         var sessions = new McpToolSearchSessions(new HashSet<string>(["a", "b"]), maxPerSession: 5);
+        sessions.Begin("s");
 
         Assert.False(sessions.Discover("s", ["pinned", "unknown"], AllRegistered));
         Assert.False(sessions.Discover("s", ["a"], name => name != "a"));
-        Assert.Null(sessions.Snapshot("s"));
+        Assert.Empty(sessions.Snapshot("s")!);
 
         Assert.True(sessions.Discover("s", ["a", "b"], AllRegistered));
         Assert.Equal(1, sessions.Count);
@@ -75,17 +78,80 @@ public class McpToolSearchDynamicModeTests
     public void Sessions_are_independent_and_removed_on_end()
     {
         var sessions = new McpToolSearchSessions(new HashSet<string>(["a", "b"]), maxPerSession: 5);
+        sessions.Begin("s1");
+        sessions.Begin("s2");
         sessions.Discover("s1", ["a"], AllRegistered);
         sessions.Discover("s2", ["b"], AllRegistered);
-        sessions.Discover(null, ["b"], AllRegistered);
+        sessions.Discover(null, ["b"], AllRegistered);   // id-less (stdio): registered on first use
 
         Assert.Equal(["a"], sessions.Snapshot("s1")!);
         Assert.Equal(["b"], sessions.Snapshot("s2")!);
         Assert.Equal(["b"], sessions.Snapshot(null)!);
+        Assert.Equal(3, sessions.Count);
 
-        sessions.Remove("s1");
+        sessions.End("s1");
         Assert.Null(sessions.Snapshot("s1"));
         Assert.Equal(2, sessions.Count);
+    }
+
+    [Fact]
+    public void Discover_for_an_unknown_session_id_is_a_no_op()
+    {
+        var sessions = new McpToolSearchSessions(new HashSet<string>(["a"]), maxPerSession: 5);
+
+        Assert.False(sessions.Discover("never-started", ["a"], AllRegistered));
+        Assert.Null(sessions.Snapshot("never-started"));
+        Assert.Equal(0, sessions.Count);
+    }
+
+    [Fact]
+    public void Discover_after_the_session_ended_creates_no_entry()
+    {
+        var sessions = new McpToolSearchSessions(new HashSet<string>(["a", "b"]), maxPerSession: 5);
+        Assert.True(sessions.Begin("s"));
+        Assert.True(sessions.Discover("s", ["a"], AllRegistered));
+        sessions.End("s");
+
+        // A search_tools call that completes after the session's run loop ended.
+        Assert.False(sessions.Discover("s", ["b"], AllRegistered));
+        Assert.Null(sessions.Snapshot("s"));
+        Assert.Equal(0, sessions.Count);
+    }
+
+    [Fact]
+    public void Begin_for_a_tracked_id_is_refused_so_the_first_owner_keeps_its_entry()
+    {
+        var sessions = new McpToolSearchSessions(new HashSet<string>(["a"]), maxPerSession: 5);
+        Assert.True(sessions.Begin("s"));
+        Assert.False(sessions.Begin("s"));
+        Assert.Equal(1, sessions.Count);
+    }
+
+    [Fact]
+    public void Over_the_session_cap_new_sessions_get_no_state_and_live_ones_are_kept()
+    {
+        var sessions = new McpToolSearchSessions(new HashSet<string>(["a"]), maxPerSession: 5, maxSessions: 2);
+        Assert.True(sessions.Begin("s1"));
+        Assert.True(sessions.Begin("s2"));
+        sessions.Discover("s1", ["a"], AllRegistered);
+
+        Assert.False(sessions.Begin("s3"));
+        Assert.False(sessions.Discover("s3", ["a"], AllRegistered));
+        Assert.Null(sessions.Snapshot("s3"));
+        Assert.False(sessions.Discover(null, ["a"], AllRegistered));   // id-less key obeys the cap too
+        Assert.Equal(["a"], sessions.Snapshot("s1")!);
+        Assert.Equal(2, sessions.Count);
+
+        // A slot frees up when a session ends.
+        sessions.End("s2");
+        Assert.True(sessions.Begin("s3"));
+        Assert.True(sessions.Discover("s3", ["a"], AllRegistered));
+    }
+
+    [Fact]
+    public void Default_session_cap_is_10000()
+    {
+        Assert.Equal(10_000, McpToolSearchSessions.MaxTrackedSessions);
     }
 
     [Fact]
@@ -147,20 +213,26 @@ public class McpToolSearchDynamicModeTests
     }
 
     [Fact]
-    public async Task Session_state_is_dropped_when_the_session_run_loop_ends_and_the_app_handler_still_runs()
+    public async Task Session_is_tracked_while_its_run_loop_runs_and_the_app_handler_still_runs()
     {
-        var appHandlerRan = false;
+        McpToolSearchSessions? sessions = null;
+        int? countDuringRun = null;
+        bool? discoveredDuringRun = null;
         var services = new ServiceCollection();
         services.AddMcpServer()
 #pragma warning disable MCPEXP002 // experimental SDK API, used here as an app would
-            .WithHttpTransport(o => o.RunSessionHandler = (_, _, _) => { appHandlerRan = true; return Task.CompletedTask; })
+            .WithHttpTransport(o => o.RunSessionHandler = (_, server, _) =>
+            {
+                countDuringRun = sessions!.Count;
+                discoveredDuringRun = sessions.Discover(server.SessionId, ["getOrder"], AllRegistered);
+                return Task.CompletedTask;
+            })
 #pragma warning restore MCPEXP002
             .WithToolSearch(Catalog, o => o.Mode = ToolSearchMode.Dynamic);
         await using var p = services.BuildServiceProvider();
 
-        var sessions = p.GetServices<McpServerTool>().OfType<McpToolSearchTool>().Single().Sessions!;
-        sessions.Discover(null, ["getOrder"], AllRegistered);
-        Assert.Equal(1, sessions.Count);
+        sessions = p.GetServices<McpServerTool>().OfType<McpToolSearchTool>().Single().Sessions!;
+        Assert.Equal(0, sessions.Count);
 
         var options = p.GetRequiredService<IOptions<McpServerOptions>>().Value;
         await using var server = McpServer.Create(new StreamServerTransport(Stream.Null, Stream.Null), options, serviceProvider: p);
@@ -169,7 +241,10 @@ public class McpToolSearchDynamicModeTests
 #pragma warning restore MCPEXP002
         await run(new Microsoft.AspNetCore.Http.DefaultHttpContext(), server, CancellationToken.None);
 
-        Assert.True(appHandlerRan);
+        // Registered when the run loop started, so the app's handler (standing in for the
+        // session's requests) could add tools; gone once it ended.
+        Assert.Equal(1, countDuringRun);
+        Assert.True(discoveredDuringRun);
         Assert.Equal(0, sessions.Count);
     }
 

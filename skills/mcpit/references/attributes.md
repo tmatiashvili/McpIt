@@ -3,7 +3,7 @@
 ## `[McpTool]`
 
 On a controller action, a named minimal-API handler method, or an inline lambda. On a controller
-class it only sets defaults (`NamePrefix`, `Category`, `StructuredOutput`) for that class's annotated actions and
+class it only sets defaults (`NamePrefix`, `Category`, `StructuredOutput`, `AlwaysListed`) for that class's annotated actions and
 exposes nothing by itself.
 
 | Property | Purpose |
@@ -17,6 +17,7 @@ exposes nothing by itself.
 | `Keywords` | 1.5.0+. Synonyms an agent or user might use, e.g. `new[] { "purchase", "checkout" }`. |
 | `Priority` | 1.5.0+. Tie-break in `search_tools` ranking. Negative values demote. |
 | `StructuredOutput` | 1.7.0+. Default `true`: a typed result lists `outputSchema` and returns `structuredContent` (see below). Set `false` for endpoints whose answers vary in shape. Class-level value is the default. |
+| `AlwaysListed` | 1.8.0+. Keeps the tool in `tools/list` when `WithToolSearch` hides the catalog (search-only mode). Same as `o.AlwaysListed.Add(name)`, but follows renames. No effect in list-all mode; not part of the manifest hash. Class-level value is the default; an action's explicit value wins. |
 
 ### Output schema and structured content (1.7.0+)
 

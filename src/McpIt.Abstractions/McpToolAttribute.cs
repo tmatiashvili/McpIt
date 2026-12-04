@@ -101,4 +101,17 @@ public sealed class McpToolAttribute : Attribute
     /// </para>
     /// </summary>
     public bool StructuredOutput { get; set; } = true;
+
+    /// <summary>
+    /// Keeps the tool in <c>tools/list</c> when <c>WithToolSearch</c> runs in search-only or
+    /// dynamic mode, for the few tools an agent needs on every task (1.8.0+). Same effect as
+    /// adding the tool's name to <c>McpToolSearchOptions.AlwaysListed</c>, but declared on the
+    /// endpoint, so it follows renames. No effect in the default list-all mode; not part of the
+    /// manifest hash.
+    /// <para>
+    /// On a controller <b>class</b> this acts as a default for its actions; an action that sets it
+    /// explicitly wins.
+    /// </para>
+    /// </summary>
+    public bool AlwaysListed { get; set; }
 }

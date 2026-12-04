@@ -45,7 +45,8 @@ public sealed class McpToolSearchOptions
     /// task. Each name must be a tool in the catalog passed to
     /// <see cref="McpToolSearchExtensions.WithToolSearch"/>. Ignored in
     /// <see cref="ToolSearchMode.ListAll"/> mode. Tools that are not in the catalog (registered
-    /// by hand, for example) are always listed and need no entry here.
+    /// by hand, for example) are always listed and need no entry here. Catalog tools marked
+    /// <c>[McpTool(AlwaysListed = true)]</c> (1.8.0+) are pinned as well, without an entry here.
     /// </summary>
     public ICollection<string> AlwaysListed { get; } = new List<string>();
 
@@ -76,7 +77,8 @@ public enum ToolSearchMode
 
     /// <summary>
     /// <c>tools/list</c> returns <c>search_tools</c>, <c>call_tool</c> (when enabled), the
-    /// catalog tools named in <see cref="McpToolSearchOptions.AlwaysListed"/> and any tool that
+    /// catalog tools named in <see cref="McpToolSearchOptions.AlwaysListed"/> or marked
+    /// <c>[McpTool(AlwaysListed = true)]</c> (<see cref="McpToolDescriptor.AlwaysListed"/>), and any tool that
     /// is not in the catalog. The other catalog tools are found through <c>search_tools</c>,
     /// whose results then include each tool's <c>inputSchema</c>; <c>tools/call</c> still
     /// accepts every tool by name. For large APIs, where the full list costs tens of thousands

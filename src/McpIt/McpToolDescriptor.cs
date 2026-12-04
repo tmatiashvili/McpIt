@@ -65,6 +65,14 @@ public sealed class McpToolDescriptor
     /// <summary>True when the tool may change or delete state.</summary>
     public bool Destructive { get; init; }
 
+    /// <summary>
+    /// True when the tool carries <c>[McpTool(AlwaysListed = true)]</c> (1.8.0+).
+    /// <see cref="McpToolSearchExtensions.WithToolSearch"/> keeps such tools in <c>tools/list</c>
+    /// in <see cref="ToolSearchMode.SearchOnly"/> mode, in addition to the names in
+    /// <see cref="McpToolSearchOptions.AlwaysListed"/>.
+    /// </summary>
+    public bool AlwaysListed { get; init; }
+
     /// <inheritdoc />
     public override string ToString() => $"{HttpMethod} {Route} -> {Name}";
 }

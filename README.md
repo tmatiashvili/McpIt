@@ -743,6 +743,16 @@ builder.Services.AddMcpServer()
 | `EnableCallTool` | `false` | Adds `call_tool(name, arguments)` for clients that only call tools they saw in `tools/list`. |
 | `CallToolName` | `call_tool` | Renames that meta-tool. |
 
+**Pin a tool on the endpoint (1.8.0+).** Instead of listing names in `o.AlwaysListed`, mark the endpoint. The pin then follows a rename, and a controller class can pin all its tools:
+
+```csharp
+[HttpGet("me")]
+[McpTool(AlwaysListed = true)]
+public ActionResult<Profile> GetProfile() { ... }
+```
+
+The generator writes it into `McpItToolCatalog` (`McpToolDescriptor.AlwaysListed`) and `WithToolSearch` pins those tools in addition to `o.AlwaysListed`. On a controller class it is a default that an action's explicit `AlwaysListed = false` overrides. It has no effect in `ListAll` mode and is not part of the manifest hash.
+
 `call_tool` does not invoke the target itself: a request filter placed first in the server's `tools/call` pipeline rewrites the request into a call of the named tool, so your other request filters, `RequiredScope` gates, tracing and logging see the real tool. Hiding uses a `tools/list` request filter too; hidden tools stay registered. The list is the same for every session: the dynamic variant (adding found tools to a session's list with `notifications/tools/list_changed`) is not implemented.
 
 **Discovery documents.** Let agents and crawlers find your MCP server before they connect. `MapMcpDiscovery` builds three documents once at startup from the same catalog:

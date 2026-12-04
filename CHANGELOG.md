@@ -3,6 +3,19 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Pin tools in search-only mode with `[McpTool(AlwaysListed = true)]`**
+  ([#28](https://github.com/tmatiashvili/McpIt/issues/28)). Pinning used to need a name list in
+  `McpToolSearchOptions.AlwaysListed`, away from the endpoints, which broke at startup when a tool
+  was renamed. The attribute works on actions, minimal-API handlers and inline lambdas, and on a
+  controller class as a default that an action's explicit value overrides. The generator writes it
+  into `McpItToolCatalog` as the new `McpToolDescriptor.AlwaysListed` (init property, default
+  `false`; emitted only when set), and `WithToolSearch` pins those tools in addition to
+  `o.AlwaysListed`. No effect in `ListAll` mode; not part of the manifest hash.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

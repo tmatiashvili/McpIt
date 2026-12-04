@@ -99,6 +99,13 @@ public static class McpToolSearchExtensions
                         "catalog passed to WithToolSearch. Tools outside the catalog are always listed.");
                 hidden.Remove(name);
             }
+
+            // [McpTool(AlwaysListed = true)] (#28), carried into the catalog by the generator.
+            foreach (var t in tools)
+            {
+                if (t is { AlwaysListed: true })
+                    hidden.Remove(t.Name);
+            }
         }
 
         // Register the prebuilt instances directly: the MCP server collects every McpServerTool

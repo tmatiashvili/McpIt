@@ -148,7 +148,22 @@ public static class ModelBuilder
             UnstrippedToolName: unstrippedToolName,
             UnstrippedTitle: unstrippedTitle,
             ToolBodyConflict: bodyConflict,
-            OutputSchema: ResolveOutputSchema(method, mcpAttr, classMcpAttr, outputMaxLength, outputFields, outputMaxItems));
+            OutputSchema: ResolveOutputSchema(method, mcpAttr, classMcpAttr, outputMaxLength, outputFields, outputMaxItems),
+            AlwaysListed: ReadAlwaysListed(mcpAttr, classMcpAttr));
+    }
+
+    // [McpTool(AlwaysListed)] (#28): an explicit action value wins over the class default.
+    private static bool ReadAlwaysListed(AttributeData? actionAttr, AttributeData? classAttr)
+    {
+        static bool? Read(AttributeData? attr)
+        {
+            if (attr is null) return null;
+            foreach (var kv in attr.NamedArguments)
+                if (kv.Key == "AlwaysListed" && kv.Value.Value is bool b)
+                    return b;
+            return null;
+        }
+        return Read(actionAttr) ?? Read(classAttr) ?? false;
     }
 
     // The tool's outputSchema type (issue #22): off with [McpTool(StructuredOutput = false)] and when
@@ -597,7 +612,8 @@ public static class ModelBuilder
             ToolBodyConflict: bodyConflict,
             OutputSchema: ReadAttrNullableBoolArg(mcpAttrSyntax, "StructuredOutput") == false
                 ? null
-                : ResolveLambdaOutputSchema(lambda, semanticModel, compilation, ct));
+                : ResolveLambdaOutputSchema(lambda, semanticModel, compilation, ct),
+            AlwaysListed: ReadAttrNullableBoolArg(mcpAttrSyntax, "AlwaysListed") == true);
     }
 
     // The lambda's return type (issue #22): from its method symbol when Roslyn binds one, otherwise
@@ -925,7 +941,8 @@ public static class ModelBuilder
             UnstrippedToolName: unstrippedToolName,
             UnstrippedTitle: unstrippedTitle,
             ToolBodyConflict: bodyConflict,
-            OutputSchema: ResolveOutputSchema(handler, mcpAttr, classAttr: null, outputMaxLength, outputFields, outputMaxItems));
+            OutputSchema: ResolveOutputSchema(handler, mcpAttr, classAttr: null, outputMaxLength, outputFields, outputMaxItems),
+            AlwaysListed: ReadAlwaysListed(mcpAttr, classAttr: null));
     }
 
     /// <summary>

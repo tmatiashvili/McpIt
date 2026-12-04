@@ -98,7 +98,10 @@ public sealed record EndpointModel(
     // The endpoint's success type, listed as the tool's outputSchema with the JSON answer returned
     // as structuredContent (issue #22). Null when the type is unknown or not an object/collection,
     // when [McpToolOutput] shaping is on, or with [McpTool(StructuredOutput = false)].
-    OutputSchemaInfo? OutputSchema = null)
+    OutputSchemaInfo? OutputSchema = null,
+    // [McpTool(AlwaysListed = true)] (#28): pinned in tools/list by WithToolSearch's search-only
+    // modes. Feeds the generated McpItToolCatalog only; not part of the manifest hash.
+    bool AlwaysListed = false)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 

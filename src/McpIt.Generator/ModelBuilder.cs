@@ -156,7 +156,8 @@ public static class ModelBuilder
             OutputSchema: ResolveOutputSchema(method, mcpAttr, classMcpAttr, outputMaxLength, outputFields, outputMaxItems),
             TimeoutSeconds: ResolveTimeoutSeconds(mcpAttr, classMcpAttr),
             AlwaysListed: ReadAlwaysListed(mcpAttr, classMcpAttr),
-            Kind: endpointKind);
+            Kind: endpointKind,
+            CanUseToolBody: ParameterClassifier.CanUseToolBody(method.Parameters, endpointKind));
     }
 
     // [McpTool(AlwaysListed)] (#28): an explicit action value wins over the class default.
@@ -568,6 +569,7 @@ public static class ModelBuilder
 
         var parameters = new System.Collections.Generic.List<ParameterModel>();
         var undescribed = new System.Collections.Generic.List<string>();
+        var lambdaSymbols = new System.Collections.Generic.List<IParameterSymbol>();
         foreach (var paramSyntax in paramSyntaxes)
         {
             // No explicit type means we cannot determine the kind; skip the endpoint.
@@ -575,9 +577,10 @@ public static class ModelBuilder
 
             var paramSym = semanticModel.GetDeclaredSymbol(paramSyntax, ct) as IParameterSymbol;
             if (paramSym is null) return null;
+            lambdaSymbols.Add(paramSym);
 
             if (IsCancellationToken(paramSym.Type, ctType)) continue;
-            if (ParameterClassifier.IsBoundOutsideRequest(paramSym, EndpointKind.MinimalApi)) continue;
+            if (ParameterClassifier.IsBoundOutsideRequest(paramSym, EndpointKind.MinimalApi, verb)) continue;
 
             parameters.Add(ParameterClassifier.Classify(paramSym, route, EndpointKind.MinimalApi, verb));
             if (!HasDescriptionAttribute(paramSym)) undescribed.Add(paramSym.Name);
@@ -633,7 +636,8 @@ public static class ModelBuilder
                 : ResolveLambdaOutputSchema(lambda, semanticModel, compilation, ct),
             TimeoutSeconds: PositiveOrNull(ReadAttrIntArg(mcpAttrSyntax, "TimeoutSeconds", semanticModel, ct)),
             AlwaysListed: ReadAttrNullableBoolArg(mcpAttrSyntax, "AlwaysListed") == true,
-            Kind: EndpointKind.MinimalApi);
+            Kind: EndpointKind.MinimalApi,
+            CanUseToolBody: ParameterClassifier.CanUseToolBody(lambdaSymbols, EndpointKind.MinimalApi));
     }
 
     // The lambda's return type (issue #22): from its method symbol when Roslyn binds one, otherwise
@@ -920,7 +924,7 @@ public static class ModelBuilder
         var cancellationTokenType = compilation.GetTypeByMetadataName("System.Threading.CancellationToken");
         // Parameters bound from DI or the HTTP context are not tool arguments (#32).
         var requestParameters = handler.Parameters
-            .Where(p => !ParameterClassifier.IsBoundOutsideRequest(p, EndpointKind.MinimalApi)).ToArray();
+            .Where(p => !ParameterClassifier.IsBoundOutsideRequest(p, EndpointKind.MinimalApi, verb)).ToArray();
         var undescribed = GetUndescribedParameters(requestParameters, paramDescriptions, cancellationTokenType);
 
         var parameters = requestParameters
@@ -967,7 +971,8 @@ public static class ModelBuilder
             OutputSchema: ResolveOutputSchema(handler, mcpAttr, classAttr: null, outputMaxLength, outputFields, outputMaxItems),
             TimeoutSeconds: ResolveTimeoutSeconds(mcpAttr, classAttr: null),
             AlwaysListed: ReadAlwaysListed(mcpAttr, classAttr: null),
-            Kind: EndpointKind.MinimalApi);
+            Kind: EndpointKind.MinimalApi,
+            CanUseToolBody: ParameterClassifier.CanUseToolBody(handler.Parameters, EndpointKind.MinimalApi));
     }
 
     /// <summary>

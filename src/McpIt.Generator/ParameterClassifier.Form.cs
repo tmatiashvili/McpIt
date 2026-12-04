@@ -72,7 +72,7 @@ public static partial class ParameterClassifier
             : null;
 
     private static ParameterModel? TryClassifyForm(
-        IParameterSymbol p, string typeName, string route, string? description, string? constraints)
+        IParameterSymbol p, string typeName, string route, string? description, string? constraints, EndpointKind endpointKind)
     {
         var fromForm = FindAttribute(p, FromFormAttributeFqn);
         var fileKind = FileKind(p.Type);
@@ -90,11 +90,15 @@ public static partial class ParameterClassifier
                 FormParts: new EquatableArray<FormPart>(new[] { new FormPart(kind, key, string.Empty) }));
         }
 
-        if (IsSimpleScalar(p.Type) || IsSimpleCollection(p.Type) || !IsComplex(p.Type))
+        // (#33) A value parsed from one string is a string field, sent verbatim.
+        var stringType = StringArgumentType(p, endpointKind);
+        if (stringType is not null || IsSimpleScalar(p.Type) || IsSimpleCollection(p.Type) || !IsComplex(p.Type))
         {
-            var (fieldType, fieldDefault) = Optionality(p, typeName, ParameterSource.Form, route);
+            var (fieldType, fieldDefault) = StringOptionality(
+                Optionality(p, stringType ?? typeName, ParameterSource.Form, route), stringType);
             return new ParameterModel(p.Name, fieldType, ParameterSource.Form, description, constraints, fieldDefault,
-                FormParts: new EquatableArray<FormPart>(new[] { new FormPart(FormPartKind.Field, key, string.Empty) }));
+                FormParts: new EquatableArray<FormPart>(new[] { new FormPart(FormPartKind.Field, key, string.Empty) }),
+                StringBound: stringType is not null);
         }
 
         // A [FromForm] model: MVC creates it even when no key is present, so the argument is

@@ -58,17 +58,21 @@ internal static class FormEmitter
         }
     }
 
-    /// <summary>The nested classes mirroring the tool's [FromForm] models ("" when there are none).</summary>
+    /// <summary>The nested classes mirroring the tool's [FromForm] models and query objects ("" when there are none).</summary>
     internal static string ModelClasses(EndpointModel model)
     {
         var sb = new StringBuilder();
         foreach (var p in model.Parameters.Where(p => p.FormModelClass is not null))
         {
-            AppendClass(sb, p.FormModelClass!, p.FormModelProperties,
-                "Tool argument for the [FromForm] model '" + p.Name + "', sent as multipart/form-data.");
+            // (#33) A query object mirrored because members are parsed from one string.
+            var query = p.Source == ParameterSource.Query;
+            AppendClass(sb, p.FormModelClass!, p.FormModelProperties, query
+                ? "Tool argument for the query object '" + p.Name + "', sent as query-string pairs."
+                : "Tool argument for the [FromForm] model '" + p.Name + "', sent as multipart/form-data.");
             foreach (var nested in p.FormNestedClasses)
-                AppendClass(sb, nested.Name, nested.Properties,
-                    "Part of the [FromForm] model '" + p.Name + "' that holds files.");
+                AppendClass(sb, nested.Name, nested.Properties, query
+                    ? "Part of the query object '" + p.Name + "'."
+                    : "Part of the [FromForm] model '" + p.Name + "' that holds files.");
         }
         return sb.ToString();
     }

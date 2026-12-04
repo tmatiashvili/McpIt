@@ -111,7 +111,10 @@ public sealed record EndpointModel(
     OutputSchemaInfo? OutputSchema = null,
     // [McpTool(TimeoutSeconds)] (#27): the per-tool loopback time limit, passed to the invoker as
     // McpToolOutputShape.Timeout. Null when unset, zero or negative (McpEndpointsOptions.Timeout applies).
-    int? TimeoutSeconds = null)
+    int? TimeoutSeconds = null,
+    // [McpTool(AlwaysListed = true)] (#28): pinned in tools/list by WithToolSearch's search-only
+    // modes. Feeds the generated McpItToolCatalog only; not part of the manifest hash.
+    bool AlwaysListed = false)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 

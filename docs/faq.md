@@ -260,6 +260,14 @@ That is the default (`ToolSearchMode.ListAll`): `search_tools` is added next to 
 
 `tools/list` then returns `search_tools`, `call_tool` when enabled, the pinned tools and any tool outside the catalog. Search results include each tool's `inputSchema`, and `tools/call` accepts every tool by name, listed or not. Enable `call_tool` for clients that refuse to call a tool they did not see in `tools/list`; it dispatches through the server's own `tools/call` pipeline, so request filters, scope gates and tracing still apply.
 
+### How do I keep a tool listed in search-only mode without naming it in `Program.cs`?
+
+Mark the endpoint with `[McpTool(AlwaysListed = true)]` (1.8.0+). `WithToolSearch` pins it in addition to the names in `o.AlwaysListed`, and the pin follows a rename. On a controller class it pins every tool of that class unless an action sets `AlwaysListed = false`. It has no effect in the default list-all mode and does not change the manifest hash.
+
+### Can a tool found with `search_tools` show up in `tools/list`?
+
+Yes, with `o.Mode = ToolSearchMode.Dynamic` (1.8.0+). After each search the found tools join that session's `tools/list` and the server sends `notifications/tools/list_changed`, so the client refreshes its list and sees each tool with its own schema and annotations. Each session keeps at most `o.MaxDiscoveredTools` found tools (default 20, least recently found leaves first), and other sessions are not affected. It needs stateful sessions: with `WithHttpTransport(o => o.Stateless = true)` the server fails at startup with a message saying so; use `SearchOnly` there. The per-session set is kept in memory for live sessions only (registered when the session starts, dropped when it ends), for at most 10,000 sessions at once; beyond that a new session gets the search-only list.
+
 
 ---
 

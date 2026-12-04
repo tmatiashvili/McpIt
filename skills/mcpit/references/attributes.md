@@ -3,7 +3,7 @@
 ## `[McpTool]`
 
 On a controller action, a named minimal-API handler method, or an inline lambda. On a controller
-class it only sets defaults (`NamePrefix`, `Category`, `StructuredOutput`, `TimeoutSeconds`) for that class's annotated actions and
+class it only sets defaults (`NamePrefix`, `Category`, `StructuredOutput`, `TimeoutSeconds`, `AlwaysListed`) for that class's annotated actions and
 exposes nothing by itself.
 
 | Property | Purpose |
@@ -18,6 +18,7 @@ exposes nothing by itself.
 | `Priority` | 1.5.0+. Tie-break in `search_tools` ranking. Negative values demote. |
 | `StructuredOutput` | 1.7.0+. Default `true`: a typed result lists `outputSchema` and returns `structuredContent` (see below). Set `false` for endpoints whose answers vary in shape. Class-level value is the default. |
 | `TimeoutSeconds` | 1.8.0+. Time limit for this tool's loopback call; `0` (default) or negative = only `McpEndpointsOptions.Timeout`. That option stays the upper bound, so raise it (or set `Timeout.InfiniteTimeSpan`) for values above 100 s. On timeout the agent gets an error naming the limit; the endpoint may still complete. Class-level value is the default. Not in the manifest hash. |
+| `AlwaysListed` | 1.8.0+. Keeps the tool in `tools/list` when `WithToolSearch` hides the catalog (search-only mode). Same as `o.AlwaysListed.Add(name)`, but follows renames. No effect in list-all mode; not part of the manifest hash. Class-level value is the default; an action's explicit value wins. |
 
 ### Output schema and structured content (1.7.0+)
 
@@ -171,6 +172,14 @@ app.MapMcpDiscovery(McpItToolCatalog.Tools, o =>
 `McpItToolCatalog` is `internal` and generated per assembly. If the `[McpTool]` endpoints live
 in a class library, expose it from that library, e.g.
 `public static IReadOnlyList<McpToolDescriptor> McpTools => McpItToolCatalog.Tools;`.
+
+Search modes (`WithToolSearch(..., o => o.Mode = ...)`):
+
+| Mode | `tools/list` |
+|---|---|
+| `ListAll` (default) | Every tool plus `search_tools`. |
+| `SearchOnly` (1.7.0+) | Meta-tools, pinned tools (`o.AlwaysListed`, `[McpTool(AlwaysListed = true)]`) and non-catalog tools. Works stateless. |
+| `Dynamic` (1.8.0+) | As `SearchOnly`, plus the tools each session found with `search_tools` (at most `o.MaxDiscoveredTools`, default 20, least recently found evicted); the session gets `notifications/tools/list_changed`. Stateful sessions only: `Stateless = true` fails at startup. |
 
 ## Tool-manifest hash
 

@@ -23,6 +23,8 @@ public sealed class SearchOnlyToolSearchEndToEndTests : IAsyncLifetime
         new("getOrder") { Title = "Get Order", Description = "Gets one order.", HttpMethod = "GET", Route = "/api/orders/{id}", Parameters = ["id"], ReadOnly = true },
         new("cancelOrder") { Title = "Cancel Order", Description = "Cancels an order that has not shipped.", HttpMethod = "POST", Route = "/api/orders/{id}/cancel", Parameters = ["id", "reason"], Destructive = true },
         new("refundInvoice") { Title = "Refund Invoice", Description = "Refunds a paid invoice.", HttpMethod = "POST", Route = "/api/invoices/{id}/refund", Parameters = ["id"], Destructive = true },
+        // [McpTool(AlwaysListed = true)] in generated code (#28).
+        new("getProfile") { Title = "Get Profile", Description = "Gets the caller profile.", HttpMethod = "GET", Route = "/api/profile", ReadOnly = true, AlwaysListed = true },
     ];
 
     private const string IdSchema = """{"type":"object","properties":{"id":{"type":"integer"},"reason":{"type":"string"}},"required":["id"]}""";
@@ -84,7 +86,7 @@ public sealed class SearchOnlyToolSearchEndToEndTests : IAsyncLifetime
     {
         var names = (await _client!.ListToolsAsync()).Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
-        Assert.Equal(["call_tool", "listOrders", "ping", "search_tools"], names);
+        Assert.Equal(["call_tool", "getProfile", "listOrders", "ping", "search_tools"], names);
     }
 
     [Fact]

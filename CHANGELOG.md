@@ -52,6 +52,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   new `McpFormBody.AddItems`, which skips null items without leaving a gap in the indexes. Checked
   against real MVC model binding over Kestrel. The manifest fingerprint of a form model stays
   `form:<type>`, so existing hashes do not change.
+- **Pin tools in search-only mode with `[McpTool(AlwaysListed = true)]`**
+  ([#28](https://github.com/tmatiashvili/McpIt/issues/28)). Pinning used to need a name list in
+  `McpToolSearchOptions.AlwaysListed`, away from the endpoints, which broke at startup when a tool
+  was renamed. The attribute works on actions, minimal-API handlers and inline lambdas, and on a
+  controller class as a default that an action's explicit value overrides. The generator writes it
+  into `McpItToolCatalog` as the new `McpToolDescriptor.AlwaysListed` (init property, default
+  `false`; emitted only when set), and `WithToolSearch` pins those tools in addition to
+  `o.AlwaysListed`. No effect in `ListAll` mode; not part of the manifest hash.
+- **Dynamic tool search mode: found tools join the session's `tools/list`**
+  ([#29](https://github.com/tmatiashvili/McpIt/issues/29)). In search-only mode a found tool
+  never appeared in `tools/list`, so clients that only call listed tools had to use `call_tool`
+  and lost the tool's own schema and annotations. `ToolSearchMode.Dynamic` starts with the
+  search-only list; each `search_tools` call adds the tools it found to that session's list and
+  sends the session `notifications/tools/list_changed`. The set is bounded per session by
+  `McpToolSearchOptions.MaxDiscoveredTools` (default 20, least recently found evicted) and kept in
+  memory by MCP session id for live sessions only: McpIt wraps
+  `HttpServerTransportOptions.RunSessionHandler` (calling the app's own handler) to register a
+  session when it starts and drop it when it ends, and searches never create entries, so a search
+  that finishes after its session ended leaves nothing behind. At most 10,000 sessions are tracked;
+  beyond that new sessions get the search-only list and live ones are kept. Other sessions are not
+  affected. The server advertises `tools.listChanged`. Stateless HTTP
+  (`HttpServerTransportOptions.Stateless = true`) is rejected at startup with an
+  `OptionsValidationException` that names the conflict. Only hidden catalog tools registered on the
+  server can join a list; `tools/call` and its filters are unchanged.
 
 ### Fixed
 

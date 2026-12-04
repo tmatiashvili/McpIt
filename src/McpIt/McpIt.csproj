@@ -21,6 +21,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Tests check that per-session tool search state is dropped when a session ends (#29). -->
+    <InternalsVisibleTo Include="McpIt.Runtime.Tests" />
+    <InternalsVisibleTo Include="McpIt.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Abstractions ship as a package dependency (consumers get [McpTool]/[McpToolOutput]). -->
     <ProjectReference Include="..\McpIt.Abstractions\McpIt.Abstractions.csproj" />
     <!-- Generator is bundled into THIS package's analyzers folder (below), not a dependency. -->

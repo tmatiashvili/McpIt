@@ -32,7 +32,10 @@ public sealed record ParameterModel(
     // Set for a [FromForm] model: the name of the generated argument class that mirrors the model
     // (files as McpFileArgument), and that class's properties. TypeFullyQualified names it.
     string? FormModelClass = null,
-    EquatableArray<FormModelProperty> FormModelProperties = default)
+    EquatableArray<FormModelProperty> FormModelProperties = default,
+    // (#30) Further generated classes the model's mirror refers to: nested objects and collection
+    // items that hold files, mirrored with McpFileArgument members.
+    EquatableArray<FormMirrorClass> FormNestedClasses = default)
 {
     public bool IsOptional => DefaultValue is not null;
 }
@@ -45,14 +48,21 @@ public sealed record ParameterModel(
 /// </summary>
 public sealed record QueryMember(string Key, string Access, bool IsRoute = false);
 
-public enum FormPartKind { Field, File, Files }
+// Items (#30): a collection of objects, sent with indexed names (Items[0].Name) through ItemParts.
+public enum FormPartKind { Field, File, Files, Items }
 
 /// <summary>
 /// One multipart part of a form argument (#23). <paramref name="Key"/> is the part name model
 /// binding reads (not escaped); <paramref name="Access"/> is the C# member-access chain appended to
-/// the argument name ("" for the argument itself, "?.Address?.City" for a model member).
+/// the argument name ("" for the argument itself, "?.Address?.City" for a model member). For
+/// <see cref="FormPartKind.Items"/>, <paramref name="ItemParts"/> are the parts of one item: their
+/// Key is appended to the indexed name ("Items[0]" + ".Name") and their Access to the item.
 /// </summary>
-public sealed record FormPart(FormPartKind Kind, string Key, string Access);
+public sealed record FormPart(FormPartKind Kind, string Key, string Access,
+    EquatableArray<FormPart> ItemParts = default);
+
+/// <summary>A generated class mirroring a nested [FromForm] object or collection item that holds files (#30).</summary>
+public sealed record FormMirrorClass(string Name, EquatableArray<FormModelProperty> Properties);
 
 /// <summary>
 /// A property of the generated class that mirrors a [FromForm] model in the tool's input schema:

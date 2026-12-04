@@ -51,6 +51,21 @@ public sealed class GeneratedToolRunner
         return instance;
     }
 
+    /// <summary>A <c>T[]</c> (or <c>List&lt;T&gt;</c>) of a type from the compiled source holding <paramref name="items"/>.</summary>
+    public object Collection(string elementTypeName, bool list, params object[] items)
+    {
+        var type = _assembly.GetType(elementTypeName, throwOnError: true)!;
+        if (list)
+        {
+            var result = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(type))!;
+            foreach (var item in items) result.Add(item);
+            return result;
+        }
+        var array = Array.CreateInstance(type, items.Length);
+        for (var i = 0; i < items.Length; i++) array.SetValue(items[i], i);
+        return array;
+    }
+
     public MethodInfo InvokeMethod(string generatedTypeName) =>
         _assembly.GetType(generatedTypeName, throwOnError: true)!
             .GetMethod("Invoke", BindingFlags.Public | BindingFlags.Static)!;

@@ -29,7 +29,14 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
         builder.Services.AddMcpServer()
             .WithHttpTransport(o => o.Stateless = true)
             .WithToolsFromAssembly(typeof(LoopbackBindingTests).Assembly);
-        builder.Services.AddMcpEndpoints();
+        // (#30) A test resolver that serves only test://files/<name>; anything else is not allowed.
+        builder.Services.AddMcpEndpoints(o => o.FileResolver = (uri, context, _) =>
+            ValueTask.FromResult(uri.Scheme == "test" && uri.Host == "files"
+                ? new McpResolvedFile(System.Text.Encoding.UTF8.GetBytes("resolved " + uri.AbsolutePath.TrimStart('/')))
+                {
+                    ContentType = "text/plain", FileName = uri.AbsolutePath.TrimStart('/'),
+                }
+                : null));
 
         _app = builder.Build();
         _app.MapControllers();
@@ -223,6 +230,76 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
         {
             ["request"] = new Dictionary<string, object?> { ["orderId"] = orderId },
         }));
+    }
+
+    // ------------------------------------------------------------------ #30 resource URIs, nesting, collections
+
+    [Fact]
+    public async Task Resource_uri_upload_is_read_by_the_resolver_and_reaches_the_endpoint()
+    {
+        Assert.Equal(
+            "folder=inbox;note=-;form=True;file=file:report.txt:text/plain:resolved report.txt",
+            await Call("binding_uploadFile", new()
+            {
+                ["folder"] = "inbox",
+                ["file"] = new Dictionary<string, object?> { ["fileName"] = "", ["resourceUri"] = "test://files/report.txt" },
+            }));
+
+        // A URI the resolver does not serve is refused, and the endpoint is not called.
+        var result = await _client!.CallToolAsync("binding_uploadFile", new Dictionary<string, object?>
+        {
+            ["folder"] = "inbox",
+            ["file"] = new Dictionary<string, object?> { ["fileName"] = "x", ["resourceUri"] = "http://169.254.169.254/latest" },
+        });
+        Assert.True(result.IsError);
+        Assert.Contains("not found or is not allowed", Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+    }
+
+    [Fact]
+    public async Task File_in_a_nested_object_is_bound_by_MVC()
+    {
+        Assert.Equal(
+            "title=Dent;caption=front;file=Attachment.File:front.jpg:pixels",
+            await Call("binding_fileClaim", new()
+            {
+                ["request"] = new Dictionary<string, object?>
+                {
+                    ["title"] = "Dent",
+                    ["attachment"] = new Dictionary<string, object?>
+                    {
+                        ["caption"] = "front", ["file"] = FileArg("front.jpg", "pixels", "image/jpeg"),
+                    },
+                },
+            }));
+    }
+
+    [Fact]
+    public async Task Collections_of_objects_are_bound_by_MVC_from_indexed_names()
+    {
+        Assert.Equal(
+            "batch=7;items=[a=Items[0].File:a.txt:first|b=none|c=Items[2].File:c.txt:resolved x];lines=[A-1x2|B-2x1]",
+            await Call("binding_uploadBatch", new()
+            {
+                ["request"] = new Dictionary<string, object?>
+                {
+                    ["batch"] = 7,
+                    ["items"] = new object[]
+                    {
+                        new Dictionary<string, object?> { ["name"] = "a", ["file"] = FileArg("a.txt", "first") },
+                        new Dictionary<string, object?> { ["name"] = "b" },
+                        new Dictionary<string, object?>
+                        {
+                            ["name"] = "c",
+                            ["file"] = new Dictionary<string, object?> { ["fileName"] = "c.txt", ["resourceUri"] = "test://files/x" },
+                        },
+                    },
+                    ["lines"] = new object[]
+                    {
+                        new Dictionary<string, object?> { ["sku"] = "A-1", ["qty"] = 2 },
+                        new Dictionary<string, object?> { ["sku"] = "B-2", ["qty"] = 1 },
+                    },
+                },
+            }));
     }
 
     [Fact]

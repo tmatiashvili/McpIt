@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using McpIt.Generator.Internal;
 
 namespace McpIt.Generator;
 
@@ -14,7 +16,9 @@ internal static class FormEmitter
 
     /// <summary>
     /// <c>(object?)new global::McpIt.McpFormBody().AddField(...).AddFile(...)</c> for a tool with
-    /// form arguments, or null when it has none.
+    /// form arguments, or null when it has none. A collection of objects (#30) becomes
+    /// <c>.AddItems("Items", x?.Items, static (b, k, i) => b.AddField(k + ".Name", i.Name))</c>,
+    /// which adds each item's parts under <c>Items[0]</c>, <c>Items[1]</c>, ...
     /// </summary>
     internal static string? BodyExpression(EndpointModel model)
     {
@@ -22,18 +26,36 @@ internal static class FormEmitter
 
         var sb = new StringBuilder("(object?)new global::McpIt.McpFormBody()");
         foreach (var p in model.Parameters.Where(p => p.Source == ParameterSource.Form))
-        foreach (var part in p.FormParts)
+            AppendParts(sb, p.FormParts, p.Name, keyVariable: null, level: 1);
+        return sb.ToString();
+    }
+
+    // At the top level keys are literals; inside an item lambda they are appended to its indexed
+    // name variable and accesses start from its item variable.
+    private static void AppendParts(StringBuilder sb, IEnumerable<FormPart> parts, string target, string? keyVariable, int level)
+    {
+        foreach (var part in parts)
         {
+            var key = keyVariable is null ? Emitter.Literal(part.Key) : keyVariable + " + " + Emitter.Literal(part.Key);
+            if (part.Kind == FormPartKind.Items)
+            {
+                var (b, k, i) = ("__mcpBody" + level, "__mcpKey" + level, "__mcpItem" + level);
+                sb.Append(".AddItems(").Append(key).Append(", ").Append(target).Append(part.Access)
+                  .Append(", static (").Append(b).Append(", ").Append(k).Append(", ").Append(i).Append(") => ").Append(b);
+                AppendParts(sb, part.ItemParts, i, k, level + 1);
+                sb.Append(')');
+                continue;
+            }
+
             var method = part.Kind switch
             {
                 FormPartKind.File => "AddFile",
                 FormPartKind.Files => "AddFiles",
                 _ => "AddField",
             };
-            sb.Append('.').Append(method).Append('(').Append(Emitter.Literal(part.Key)).Append(", ")
-              .Append(p.Name).Append(part.Access).Append(')');
+            sb.Append('.').Append(method).Append('(').Append(key).Append(", ")
+              .Append(target).Append(part.Access).Append(')');
         }
-        return sb.ToString();
     }
 
     /// <summary>The nested classes mirroring the tool's [FromForm] models ("" when there are none).</summary>
@@ -42,23 +64,31 @@ internal static class FormEmitter
         var sb = new StringBuilder();
         foreach (var p in model.Parameters.Where(p => p.FormModelClass is not null))
         {
-            sb.Append("\n\n    /// <summary>Tool argument for the [FromForm] model '").Append(p.Name)
-              .Append("', sent as multipart/form-data.</summary>\n")
-              .Append("    public sealed class ").Append(p.FormModelClass).Append("\n    {\n");
-            foreach (var prop in p.FormModelProperties)
-            {
-                sb.Append("        ");
-                var annotations = Emitter.Annotations(prop.Description, prop.Constraints);
-                if (annotations.Length > 0) sb.Append(annotations).Append(' ');
-                if (prop.Required) sb.Append("[global::System.Text.Json.Serialization.JsonRequired] ");
-                sb.Append("public ").Append(prop.TypeFullyQualified).Append(' ').Append(prop.Name).Append(" { get; set; }");
-                // A required reference-type member has no default; keep #nullable enable quiet.
-                if (prop.Required && !prop.TypeFullyQualified.EndsWith("?", System.StringComparison.Ordinal))
-                    sb.Append(" = default!;");
-                sb.Append('\n');
-            }
-            sb.Append("    }");
+            AppendClass(sb, p.FormModelClass!, p.FormModelProperties,
+                "Tool argument for the [FromForm] model '" + p.Name + "', sent as multipart/form-data.");
+            foreach (var nested in p.FormNestedClasses)
+                AppendClass(sb, nested.Name, nested.Properties,
+                    "Part of the [FromForm] model '" + p.Name + "' that holds files.");
         }
         return sb.ToString();
+    }
+
+    private static void AppendClass(StringBuilder sb, string name, EquatableArray<FormModelProperty> properties, string summary)
+    {
+        sb.Append("\n\n    /// <summary>").Append(summary).Append("</summary>\n")
+          .Append("    public sealed class ").Append(name).Append("\n    {\n");
+        foreach (var prop in properties)
+        {
+            sb.Append("        ");
+            var annotations = Emitter.Annotations(prop.Description, prop.Constraints);
+            if (annotations.Length > 0) sb.Append(annotations).Append(' ');
+            if (prop.Required) sb.Append("[global::System.Text.Json.Serialization.JsonRequired] ");
+            sb.Append("public ").Append(prop.TypeFullyQualified).Append(' ').Append(prop.Name).Append(" { get; set; }");
+            // A required reference-type member has no default; keep #nullable enable quiet.
+            if (prop.Required && !prop.TypeFullyQualified.EndsWith("?", System.StringComparison.Ordinal))
+                sb.Append(" = default!;");
+            sb.Append('\n');
+        }
+        sb.Append("    }");
     }
 }

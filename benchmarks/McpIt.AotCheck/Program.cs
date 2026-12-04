@@ -130,6 +130,21 @@ using (var multipart = new McpFormBody()
     Console.WriteLine($"multipart:  {multipart.Headers.ContentType?.MediaType} parts={multipart.Count()}");
 }
 
+// 8. (#30) Indexed parts for collections of [FromForm] objects (AddItems with a static lambda, as
+//    generated tools emit it) and a file read through an app-provided resolver, all reflection-free.
+var uploadOptions = new McpEndpointsOptions
+{
+    FileResolver = (uri, _, _) => ValueTask.FromResult<McpResolvedFile?>(
+        uri.Scheme == "app" ? new McpResolvedFile("resolved"u8.ToArray()) { ContentType = "text/plain" } : null),
+};
+using (var indexed = await new McpFormBody()
+    .AddItems("Items", new[] { "a", "b" }, static (b, k, x) => b.AddField(k + ".Name", x))
+    .AddFile("Attachment.File", new McpFileArgument { FileName = "r.txt", ResourceUri = "app://files/1" })
+    .ToMultipartContentAsync(uploadOptions))
+{
+    Console.WriteLine($"indexed:    parts={indexed.Count()}");
+}
+
 // Source-generated context covering the AotBodySample type used in section 4 above.
 // The [JsonSerializable] attribute triggers the STJ source generator at compile time,
 // producing strongly-typed metadata that the GetTypeInfo + Serialize path uses instead

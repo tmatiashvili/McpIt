@@ -147,3 +147,88 @@ public class BindingUploadsController : ControllerBase
     public async Task<string> Upload([FromForm] UploadRequest request) =>
         $"order={request.OrderId};title={request.Title ?? "-"};file={await Describe(request.File)}";
 }
+
+/// <summary>(#30) A nested object holding a file.</summary>
+public class ClaimAttachment
+{
+    /// <summary>What the file shows.</summary>
+    public string? Caption { get; set; }
+
+    /// <summary>The photo.</summary>
+    public Microsoft.AspNetCore.Http.IFormFile? File { get; set; }
+}
+
+/// <summary>(#30) A [FromForm] model with a file in a nested object.</summary>
+public class ClaimRequest
+{
+    /// <summary>Claim title.</summary>
+    public string? Title { get; set; }
+
+    /// <summary>The attachment.</summary>
+    public ClaimAttachment? Attachment { get; set; }
+}
+
+/// <summary>(#30) One item of a batch, with an optional file.</summary>
+public class BatchItem
+{
+    /// <summary>Item name.</summary>
+    public string? Name { get; set; }
+
+    /// <summary>Item file.</summary>
+    public Microsoft.AspNetCore.Http.IFormFile? File { get; set; }
+}
+
+/// <summary>(#30) One order line, without files.</summary>
+public class BatchLine
+{
+    /// <summary>Stock keeping unit.</summary>
+    public string? Sku { get; set; }
+
+    /// <summary>Quantity.</summary>
+    public int Qty { get; set; }
+}
+
+/// <summary>(#30) A [FromForm] model with collections of objects.</summary>
+public class BatchRequest
+{
+    /// <summary>Batch number.</summary>
+    public int Batch { get; set; }
+
+    /// <summary>Items, each with an optional file.</summary>
+    public List<BatchItem>? Items { get; set; }
+
+    /// <summary>Order lines.</summary>
+    public BatchLine[]? Lines { get; set; }
+}
+
+// (#30) Files in nested objects and collections of objects, as MVC model binding reads them.
+[ApiController]
+public class BindingNestedUploadsController : ControllerBase
+{
+    private static async Task<string> Describe(Microsoft.AspNetCore.Http.IFormFile? file)
+    {
+        if (file is null) return "none";
+        using var stream = new MemoryStream();
+        await file.CopyToAsync(stream);
+        return $"{file.Name}:{file.FileName}:{System.Text.Encoding.UTF8.GetString(stream.ToArray())}";
+    }
+
+    /// <summary>Files a claim with a photo in a nested attachment.</summary>
+    /// <param name="request">The claim.</param>
+    [HttpPost("binding/claims")]
+    [McpTool(Name = "binding_fileClaim", AllowDestructive = true)]
+    public async Task<string> FileClaim([FromForm] ClaimRequest request) =>
+        $"title={request.Title ?? "-"};caption={request.Attachment?.Caption ?? "-"};file={await Describe(request.Attachment?.File)}";
+
+    /// <summary>Uploads a batch of items and order lines.</summary>
+    /// <param name="request">The batch.</param>
+    [HttpPost("binding/batches")]
+    [McpTool(Name = "binding_uploadBatch", AllowDestructive = true)]
+    public async Task<string> UploadBatch([FromForm] BatchRequest request)
+    {
+        var items = new List<string>();
+        foreach (var item in request.Items ?? []) items.Add($"{item.Name}={await Describe(item.File)}");
+        var lines = (request.Lines ?? []).Select(l => $"{l.Sku}x{l.Qty}");
+        return $"batch={request.Batch};items=[{string.Join("|", items)}];lines=[{string.Join("|", lines)}]";
+    }
+}

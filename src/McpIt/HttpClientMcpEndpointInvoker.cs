@@ -93,7 +93,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         TimeSpan? toolLimit,
         CancellationToken cancellationToken)
         => body is McpFormBody form
-            ? SendCoreAsync(httpMethod, relativePath, queryString, FormContent(form), alwaysText: false, toolLimit, cancellationToken)
+            ? SendFormAsync(httpMethod, relativePath, queryString, form, alwaysText: false, toolLimit, cancellationToken)
             : SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(SerializeBody(body, bodyType)), alwaysText: false, toolLimit, cancellationToken);
 
     /// <inheritdoc/>
@@ -176,7 +176,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     private async Task<string> InvokeFormAsync(
         string httpMethod, string relativePath, string? queryString, McpFormBody form, CancellationToken cancellationToken)
     {
-        var response = await SendCoreAsync(httpMethod, relativePath, queryString, FormContent(form), alwaysText: true, toolLimit: null, cancellationToken)
+        var response = await SendFormAsync(httpMethod, relativePath, queryString, form, alwaysText: true, toolLimit: null, cancellationToken)
             .ConfigureAwait(false);
         ThrowIfConfigured(response);
         return response.Text ?? string.Empty;
@@ -185,10 +185,18 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     private static Func<HttpContent?> JsonContent(string? jsonBody) =>
         () => jsonBody is null ? null : new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
-    // Built when the request is created: invalid base64 or an oversized upload throws McpException
-    // (a tool error with the reason) before anything is sent.
-    private Func<HttpContent?> FormContent(McpFormBody form) =>
-        () => form.ToMultipartContent(_options.MaxUploadBytes);
+    // The multipart body is built (and resource URIs resolved, 1.8.0+) before the request: invalid
+    // base64, an oversized upload or a failed resolve throws McpException (a tool error with the
+    // reason) and nothing is sent.
+    private async Task<McpEndpointResponse> SendFormAsync(
+        string httpMethod, string relativePath, string? queryString, McpFormBody form, bool alwaysText,
+        TimeSpan? toolLimit, CancellationToken cancellationToken)
+    {
+        using var content = await form.ToMultipartContentAsync(_options, _httpContextAccessor.HttpContext, cancellationToken)
+            .ConfigureAwait(false);
+        return await SendCoreAsync(httpMethod, relativePath, queryString, () => content, alwaysText, toolLimit, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     [RequiresUnreferencedCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
     [RequiresDynamicCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]

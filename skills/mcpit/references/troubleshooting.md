@@ -59,7 +59,13 @@ set `BaseAddress` to the app's trusted URL.
 - A minimal-API form handler answers 400 or throws about antiforgery: add `.DisableAntiforgery()`
   to it; the loopback call carries no antiforgery token.
 - `NotSupportedException` about `McpFormBody`: a custom `IMcpEndpointInvoker` must send
-  `McpFormBody.ToMultipartContent(...)` for upload tools.
+  `McpFormBody.ToMultipartContentAsync(options, httpContext, ct)` (or `ToMultipartContent(...)`)
+  for upload tools.
+- "does not accept resource URIs": the agent sent `resourceUri` but
+  `McpEndpointsOptions.FileResolver` is not set (1.8.0+). Set one, or have the agent send
+  `contentBase64`. "not found or is not allowed": the resolver returned `null`.
+- An item of a `List<Item>` form member is missing in the endpoint: MVC stops at the first index
+  with no values, so an item with every member left out ends the list.
 
 ## Rate limits, IP rules or logs see every MCP caller as 127.0.0.1
 

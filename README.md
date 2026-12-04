@@ -164,7 +164,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 
 - **Output schema and structured content.** An action with a typed result (`Task<Order>`, `ActionResult<Order>`, `Ok<Order>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult`) lists `Order` as the tool's `outputSchema`, and its JSON answer comes back as `structuredContent` as well as text. Opt out with `[McpTool(StructuredOutput = false)]`. See [Output schema and structured content](#output-schema-and-structured-content).
 - **Declared request body with `[McpToolBody]`.** An action that reads `Request.Body` itself (no `[FromBody]` parameter) declares its body type so the tool still gets a typed `body` argument and sends it as JSON. See [Actions that read the request body themselves](#actions-that-read-the-request-body-themselves).
-- **File uploads.** Actions taking `IFormFile`, `IFormFileCollection` or a `[FromForm]` model get file arguments (`fileName`, `contentType`, `contentBase64`), and the tool posts `multipart/form-data` the way model binding reads it. See [File uploads and form posts](#file-uploads-and-form-posts).
+- **File uploads.** Actions taking `IFormFile`, `IFormFileCollection` or a `[FromForm]` model get file arguments (`fileName`, `contentType`, `contentBase64` or, with an app-provided resolver, `resourceUri`), and the tool posts `multipart/form-data` the way model binding reads it. See [File uploads and form posts](#file-uploads-and-form-posts).
 - **Per-tool auth scope gate.** `[McpTool(RequiredScope = "orders:write")]` makes the generated tool verify the caller's OAuth scope before the loopback call. A denied check returns a structured JSON error without invoking the endpoint. See [Per-tool auth scope gate](#per-tool-auth-scope-gate).
 - **Tool-manifest integrity hash.** At compile time, `McpManifestGenerator` emits `McpIt.Generated.McpItManifest` with `AggregateHash`, `Json`, and `ToolNames`. `app.MapMcpManifest(McpIt.Generated.McpItManifest.Json)` serves it at `GET /mcp/manifest`. Snapshot the hash in CI to detect drift in tool names, descriptions, verbs, routes and parameter types. See [Tool-manifest integrity hash](#tool-manifest-integrity-hash).
 - **Safety hints from HTTP verbs.** MCP tool annotations are derived from the verb: GET is read-only and idempotent; POST, PUT, PATCH, and DELETE are flagged destructive (PUT and DELETE also idempotent). Exposing a destructive operation raises a build warning until you acknowledge it with `[McpTool(AllowDestructive = true)]`.
@@ -538,15 +538,43 @@ The agent calls it with:
                "file": { "fileName": "invoice.pdf", "contentType": "application/pdf", "contentBase64": "JVBERi0x..." } } }
 ```
 
-- **Files.** Each file is a `McpFileArgument`: `fileName` and `contentBase64` are required, `contentType` defaults to `application/octet-stream`. A `data:application/pdf;base64,...` URL is accepted as `contentBase64` and supplies the type. File collections are arrays of it. The endpoint gets an ordinary `IFormFile` with that name, type and bytes.
-- **`[FromForm]` models** become one object argument generated from the model: file properties become `McpFileArgument`, other properties keep their type, and properties the agent leaves out are not sent, so the model keeps its defaults. Properties with `[Required]`/`[BindRequired]` or a non-nullable reference type are required, as MVC validates them. Nested objects are sent as `Parent.Child` fields; files inside nested objects and collections of objects are not supported.
-- **Part names** follow model binding: the parameter or property name, `[FromForm(Name = "...")]`, `[BindProperty(Name = "...")]`, `name.Member` when the model parameter has `[FromForm(Name = "name")]`. Collections repeat the key; values use the invariant culture. `[FromForm]` simple parameters are sent as form fields next to the files.
+- **Files.** Each file is a `McpFileArgument`: `fileName` is required, the content comes from exactly one of `contentBase64` or `resourceUri` (1.8.0+, see below), and `contentType` defaults to `application/octet-stream`. A `data:application/pdf;base64,...` URL is accepted as `contentBase64` and supplies the type. File collections are arrays of it. The endpoint gets an ordinary `IFormFile` with that name, type and bytes. The schema lists `contentBase64` and `resourceUri` as optional (a schema generated from a .NET type cannot say "one of"); their descriptions tell the agent, and a call with both or neither fails with a tool error.
+- **`[FromForm]` models** become one object argument generated from the model: file properties become `McpFileArgument`, other properties keep their type, and properties the agent leaves out are not sent, so the model keeps its defaults. Properties with `[Required]`/`[BindRequired]` or a non-nullable reference type are required, as MVC validates them. Nested objects are sent as `Parent.Child` fields, down to three levels.
+- **Files in nested objects** (1.8.0+). A nested object that holds files (`Request.Attachment.File`) gets its own generated class with `McpFileArgument` members, and the file is sent as the part `Attachment.File`, as MVC binds it. Nested objects without files keep their own type in the schema.
+- **Collections of objects** (1.8.0+). `List<Item>`, `Item[]` and other collections of a class are arrays of that item in the schema (an array of a generated item class when the item holds files), sent with indexed names: `Items[0].Name`, `Items[0].File`, `Items[1].Name`. Null items are skipped without leaving a gap in the indexes. MVC stops at the first index with no values, so an item whose members are all left out ends the list there.
+- **Part names** follow model binding: the parameter or property name, `[FromForm(Name = "...")]`, `[BindProperty(Name = "...")]`, `name.Member` when the model parameter has `[FromForm(Name = "name")]`. Collections of simple values repeat the key; values use the invariant culture. `[FromForm]` simple parameters are sent as form fields next to the files.
 - **Forms without files** (`[FromForm] string title`) are sent as `multipart/form-data` too; MVC and minimal APIs bind it like `application/x-www-form-urlencoded`.
 - **Limits.** `McpEndpointsOptions.MaxUploadBytes` (default 10 MiB) caps the decoded size of all files in one call. It is checked from the base64 length before anything is decoded, and a larger call fails with a tool error. Invalid base64 or an invalid content type also fails the tool with a message, without calling the endpoint. Base64 travels inside the MCP request, so the MCP endpoint's request size limit and the endpoint's own limits (`FormOptions.MultipartBodyLengthLimit`, `[RequestSizeLimit]`) still apply.
 - **File names** reach the endpoint without directory parts or control characters (`../../x.pdf` becomes `x.pdf`). Still treat `IFormFile.FileName` as untrusted, as for any upload.
 - **Minimal APIs.** Form-bound handlers validate antiforgery tokens when `UseAntiforgery()` is on; the loopback call has none, so mark API endpoints called by agents with `.DisableAntiforgery()`.
-- **Custom invokers** receive a `McpFormBody` as the body of `InvokeToolAsync`; send `McpFormBody.ToMultipartContent(maxUploadBytes)`. The default interface implementation throws `NotSupportedException` instead of sending it as JSON.
-- Passing a large file by MCP resource URI instead of base64 is not supported yet.
+- **Custom invokers** receive a `McpFormBody` as the body of `InvokeToolAsync`; send `await McpFormBody.ToMultipartContentAsync(options, httpContext, ct)` (or `ToMultipartContent(maxUploadBytes)`, which has no resolver). The default interface implementation throws `NotSupportedException` instead of sending it as JSON.
+
+### Files by resource URI (1.8.0+)
+
+A large file costs a lot of the model's context as base64. An agent can name it with `resourceUri` instead, and the server reads it, but only through a resolver the app provides. McpIt never fetches a URI on its own: with no resolver set, a `resourceUri` argument fails with a tool error saying resource URIs are not enabled.
+
+```csharp
+builder.Services.AddMcpEndpoints(o => o.FileResolver = async (uri, context, ct) =>
+{
+    // The resolver is the allow-list: serve only your own scheme, and only to callers allowed to read it.
+    if (uri.Scheme != "app" || uri.Host != "files") return null;          // "not found or not allowed"
+    var store = context.Services!.GetRequiredService<IFileStore>();
+    var user = context.HttpContext?.User;
+    var file = await store.FindAsync(uri.AbsolutePath.Trim('/'), user, ct);
+    return file is null ? null
+        : new McpResolvedFile(file.OpenRead()) { ContentType = file.ContentType, FileName = file.Name, Length = file.Size };
+});
+```
+
+```json
+{ "file": { "fileName": "scan.pdf", "resourceUri": "app://files/7f3c" } }
+```
+
+- **Security.** The resolver decides what may be read. Never pass the URI to an `HttpClient` unchecked: an agent could then make your server request internal addresses or cloud metadata endpoints (SSRF). Accept only the schemes and hosts (or ids) you serve, and check the caller (`context.HttpContext.User`) may read that file.
+- **Size.** Resolved content counts toward `MaxUploadBytes` with the base64 files of the same call. McpIt reads the stream at most one byte past what is left, then fails the call; a `Length` over the limit fails before anything is read. `context.MaxBytes` tells the resolver what is left. The content goes into the multipart part as is, without a base64 round trip.
+- **Name and type.** The agent's `fileName` and `contentType` win; the resolver's `FileName` and `ContentType` fill in when they are empty.
+- **Failures.** `null` means "not found or not allowed". An exception reaches the agent as "could not be read from its resourceUri", without its message (which may carry paths or hosts); throw `McpException` to give the agent a specific reason. Each file has `McpEndpointsOptions.FileResolveTimeout` (default 30 s) to be resolved and read; cancelling the MCP request cancels the resolver too. In every failure case the endpoint is not called.
+- **MCP resources of this server.** There is no built-in resolver for resources registered with the MCP server (`WithResources`): SDK 1.4.0 has no supported way to call the server's own `resources/read` handlers from a tool. Resolve such URIs in your `FileResolver` from the same store the resource handler reads.
 
 ---
 

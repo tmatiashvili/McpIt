@@ -3,6 +3,24 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **XML doc descriptions keep `<see cref>`/`<paramref>` text and lose line indentation**
+  ([#20](https://github.com/tmatiashvili/McpIt/issues/20)). Tool and parameter descriptions
+  read `<summary>` and `<param>` as raw element text, so self-closing `<see cref="..."/>` and
+  `<paramref name="..."/>` vanished and the indentation of continuation `///` lines stayed
+  ("ru from , else the catalogue's     English name"). Now `<see cref>`/`<seealso cref>` become
+  the symbol's simple name (`Services.CityNames.MaxCityUids` → `MaxCityUids`; doc-ID prefixes,
+  generic arity and parameter lists dropped) or the element's own text when it has some;
+  `<see langword>` becomes the keyword, `<see href>` its text or URL, `<paramref>`/
+  `<typeparamref>` the name, `<c>`/`<code>` their text and `<para>` a line break (folded to a
+  space in `[Description]`); other whitespace runs collapse to one space. Applies to
+  controllers and minimal-API method-group handlers alike. The manifest hash uses the cleaned
+  description, so `AggregateHash` changes once for tools whose doc comments contained such
+  markup or multi-line text.
+
 ## [1.6.1] - 2026-12-04
 
 ### Added

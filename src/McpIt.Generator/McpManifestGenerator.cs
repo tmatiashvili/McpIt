@@ -315,7 +315,7 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         try
         {
             var summary = XDocument.Parse(xml).Descendants("summary").FirstOrDefault();
-            var text = summary?.Value.Trim();
+            var text = DocText.Render(summary);
             return string.IsNullOrWhiteSpace(text) ? null : text;
         }
         catch { return null; }

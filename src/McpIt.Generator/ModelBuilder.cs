@@ -283,7 +283,7 @@ public static class ModelBuilder
             foreach (var paramEl in doc.Descendants("param"))
             {
                 var name = paramEl.Attribute("name")?.Value;
-                var text = paramEl.Value.Trim();
+                var text = DocText.Render(paramEl);
                 if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(text))
                     result[name!] = text;
             }
@@ -428,7 +428,7 @@ public static class ModelBuilder
         try
         {
             var summary = XDocument.Parse(xml).Descendants("summary").FirstOrDefault();
-            var text = summary?.Value.Trim();
+            var text = DocText.Render(summary);
             return string.IsNullOrWhiteSpace(text) ? null : text;
         }
         catch

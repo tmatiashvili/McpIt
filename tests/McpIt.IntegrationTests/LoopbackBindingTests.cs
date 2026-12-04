@@ -1,0 +1,81 @@
+using McpIt;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace McpIt.IntegrationTests;
+
+// Real loopback calls for the generator's route and query binding. The McpIt generator runs over
+// this test project (see the Analyzer reference in the .csproj), so the controllers in
+// LoopbackBindingControllers.cs become MCP tools. A Kestrel app on a free loopback port hosts both
+// the controllers and the MCP endpoint, and the SDK's own MCP client calls the tools, so
+// tools/call goes through the SDK argument binding, the generated tool and a real HTTP request.
+public sealed class LoopbackBindingTests : IAsyncLifetime
+{
+    private WebApplication? _app;
+    private McpClient? _client;
+
+    public async Task InitializeAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.AddControllers()
+            .AddApplicationPart(typeof(LoopbackBindingTests).Assembly);
+        builder.Services.AddMcpServer()
+            .WithHttpTransport(o => o.Stateless = true)
+            .WithToolsFromAssembly(typeof(LoopbackBindingTests).Assembly);
+        builder.Services.AddMcpEndpoints();
+
+        _app = builder.Build();
+        _app.MapControllers();
+        _app.MapMcp("/mcp");
+        await _app.StartAsync();
+
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(new Uri(_app.Urls.First()), "/mcp"),
+            TransportMode = HttpTransportMode.StreamableHttp,
+        });
+        _client = await McpClient.CreateAsync(transport);
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_client is not null) await _client.DisposeAsync();
+        if (_app is not null) await _app.DisposeAsync();
+    }
+
+    private async Task<string> Call(string tool, Dictionary<string, object?> args)
+    {
+        var result = await _client!.CallToolAsync(tool, args);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.True(result.IsError != true, text);
+        return text;
+    }
+
+    // ------------------------------------------------------------------ #13 route constraints
+
+    [Fact]
+    public async Task Constrained_action_route_parameter_reaches_the_endpoint()
+    {
+        Assert.Equal("item:5", await Call("binding_getItem", new() { ["id"] = 5 }));
+    }
+
+    [Fact]
+    public async Task Constrained_controller_route_parameter_reaches_the_endpoint()
+    {
+        const string id = "3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301";
+        Assert.Equal("order:" + id, await Call("binding_orderLineContext", new() { ["orderId"] = id }));
+    }
+
+    [Fact]
+    public async Task Catch_all_route_parameter_keeps_its_segments()
+    {
+        Assert.Equal("file:docs/read me.txt", await Call("binding_getFile", new() { ["path"] = "docs/read me.txt" }));
+    }
+}

@@ -365,42 +365,63 @@ public static class Emitter
     {
         var template = model.RouteTemplate;
         var routeParams = model.Parameters.Where(p => p.Source == ParameterSource.Route).ToList();
-        if (routeParams.Count == 0)
-            return $"\"{template}\"";
+        var tokens = RouteTokens.ParseParameters(template);
+        if (tokens.Count == 0)
+            return Literal(RouteTokens.UnescapeLiteral(template));
 
         // Build the path via string concatenation rather than an interpolated string:
         // a `global::`-qualified call as the first token of an interpolation hole trips the
         // C# parser (CS0103), so we keep the dynamic segments outside any `$"..."`.
-        var remaining = template;
+        // Each {...} token is matched by its bare name, so constraints ({id:int:min(1)}),
+        // optional markers ({id?}), defaults ({id=5}) and catch-alls ({**rest}) all bind (#13).
         var pieces = new List<string>();
-        while (remaining.Length > 0)
+        var literal = new System.Text.StringBuilder();
+        var pos = 0;
+        foreach (var token in tokens)
         {
-            var matched = routeParams
-                .Select(p => new { p, idx = remaining.IndexOf("{" + p.Name + "}") })
-                .Where(x => x.idx >= 0)
-                .OrderBy(x => x.idx)
-                .FirstOrDefault();
+            literal.Append(RouteTokens.UnescapeLiteral(template.Substring(pos, token.Start - pos)));
+            pos = token.Start + token.Length;
 
-            if (matched is null)
+            var param = routeParams.FirstOrDefault(p =>
+                string.Equals(p.Name, token.Name, System.StringComparison.OrdinalIgnoreCase));
+            if (param is null)
             {
-                pieces.Add("\"" + remaining + "\"");
-                break;
+                // No argument binds this token: fall back to its route default, drop an optional
+                // one, and otherwise keep the raw token (the call 404s as before, visibly).
+                if (token.DefaultValue is not null) literal.Append(token.DefaultValue);
+                else if (!token.IsOptional) literal.Append(template, token.Start, token.Length);
+                continue;
             }
 
-            var token = "{" + matched.p.Name + "}";
-            var before = remaining.Substring(0, matched.idx);
-            if (before.Length > 0)
-                pieces.Add("\"" + before + "\"");
-
-            pieces.Add(
-                "global::System.Uri.EscapeDataString(global::System.Convert.ToString(" + matched.p.Name +
-                ", global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty)");
-
-            remaining = remaining.Substring(matched.idx + token.Length);
+            if (literal.Length > 0)
+            {
+                pieces.Add(Literal(literal.ToString()));
+                literal.Clear();
+            }
+            pieces.Add(RouteValueExpression(param, token));
         }
+        literal.Append(RouteTokens.UnescapeLiteral(template.Substring(pos)));
+        if (literal.Length > 0) pieces.Add(Literal(literal.ToString()));
 
-        return string.Join(" + ", pieces);
+        return pieces.Count == 0 ? "\"\"" : string.Join(" + ", pieces);
     }
+
+    // One route value, URL-escaped. A catch-all keeps its '/' separators so "a/b" fills two
+    // segments, as MVC's {**rest} expects.
+    private static string RouteValueExpression(ParameterModel param, RouteParameterToken token)
+    {
+        var escaped = "global::System.Uri.EscapeDataString(global::System.Convert.ToString(" + param.Name +
+            ", global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty)";
+        if (token.IsCatchAll) escaped = "(" + escaped + ".Replace(\"%2F\", \"/\"))";
+        if (!token.CanBeOmitted) return escaped;
+
+        // An optional or defaulted token left out by the caller: the route default, or nothing.
+        var fallback = Literal(token.DefaultValue ?? string.Empty);
+        return "((object?)" + param.Name + " is null ? " + fallback + " : " + escaped + ")";
+    }
+
+    private static string Literal(string s) =>
+        Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(s, quote: true);
 
     private static string BuildQueryExpression(EndpointModel model)
     {

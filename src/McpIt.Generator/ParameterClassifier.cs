@@ -43,7 +43,9 @@ public static class ParameterClassifier
 
     private static ParameterSource DetermineSource(IParameterSymbol p, string route)
     {
-        if (route.Contains("{" + p.Name + "}"))
+        // Matches every token form ({id:int}, {id?}, {id=5}, {**id}) case-insensitively, on the
+        // combined controller + action template (issue #13).
+        if (RouteTokens.FindParameter(route, p.Name) is not null)
             return ParameterSource.Route;
 
         var hasFromBody = p.GetAttributes().Any(a =>
@@ -174,6 +176,20 @@ public static class ParameterClassifier
         if (type is INamedTypeSymbol { IsGenericType: true } g &&
             g.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T)
             return false; // Nullable<primitive>
+        if (IsSimpleFramework(type)) return false;
         return type.TypeKind is TypeKind.Class or TypeKind.Struct;
     }
+
+    // Types MVC binds from a single string (they have a string TypeConverter) although they are
+    // not C# special types: a Guid or DateTimeOffset argument is a route or query value, never a
+    // JSON body (issue #13).
+    private static readonly HashSet<string> SimpleFrameworkTypes = new()
+    {
+        "System.Guid", "System.DateTimeOffset", "System.TimeSpan", "System.DateOnly", "System.TimeOnly",
+        "System.Uri", "System.Version", "System.Half", "System.Int128", "System.UInt128",
+        "System.Numerics.BigInteger",
+    };
+
+    private static bool IsSimpleFramework(ITypeSymbol type) =>
+        SimpleFrameworkTypes.Contains(type.ToDisplayString());
 }

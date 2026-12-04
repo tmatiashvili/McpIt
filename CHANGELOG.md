@@ -3,6 +3,22 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Route parameters with constraints, optional markers, defaults or a catch-all are substituted
+  in the loopback path** ([#13](https://github.com/tmatiashvili/McpIt/issues/13)). Only a bare
+  `{id}` was matched, so `{id:long}` went out literally (`/api/items/%7Bid:long%7D`, a 404) with
+  the value moved to the query string, and a parameter named in the controller's
+  `[Route("api/orders/{orderId:guid}/lines")]` was sent as a JSON body on a GET. Route tokens are
+  now parsed the way ASP.NET Core does: `{id:int:min(1)}`, `{x?}`, `{x=5}`, `{*rest}` and
+  `{**rest}` all bind to the argument of that name (case-insensitive), at action and controller
+  level. A catch-all keeps its `/` separators; an optional or defaulted token with no value
+  becomes empty or its route default. `Guid`, `DateTimeOffset`, `TimeSpan`, `DateOnly`,
+  `TimeOnly`, `Uri` and `Version` arguments are now route or query values, never a JSON body.
+  The manifest `route` keeps the declared template.
+
 ## [1.6.1] - 2026-12-04
 
 ### Added

@@ -178,8 +178,8 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 - **File uploads.** Actions taking `IFormFile`, `IFormFileCollection` or a `[FromForm]` model get file arguments (`fileName`, `contentType`, `contentBase64` or, with an app-provided resolver, `resourceUri`), and the tool posts `multipart/form-data` the way model binding reads it. See [File uploads and form posts](#file-uploads-and-form-posts).
 - **Per-tool auth scope gate.** `[McpTool(RequiredScope = "orders:write")]` makes the generated tool verify the caller's OAuth scope before the loopback call. A denied check returns a structured JSON error without invoking the endpoint. See [Per-tool auth scope gate](#per-tool-auth-scope-gate).
 - **Tool-manifest integrity hash.** At compile time, `McpManifestGenerator` emits `McpIt.Generated.McpItManifest` with `AggregateHash`, `Json`, and `ToolNames`. `app.MapMcpManifest(McpIt.Generated.McpItManifest.Json)` serves it at `GET /mcp/manifest`. Snapshot the hash in CI to detect drift in tool names, descriptions, verbs, routes and parameter types. See [Tool-manifest integrity hash](#tool-manifest-integrity-hash).
-- **Safety hints from HTTP verbs.** MCP tool annotations are derived from the verb: GET is read-only and idempotent; POST, PUT, PATCH, and DELETE are flagged destructive (PUT and DELETE also idempotent). Exposing a destructive operation raises a build warning until you acknowledge it with `[McpTool(AllowDestructive = true)]`.
-- **MCPGEN diagnostics.** Build-time warnings keep your tool surface honest: `MCPGEN001` when a tool has no description, `MCPGEN002` when a destructive operation is exposed without acknowledgement, `MCPGEN003` when a versioned route token is present but no API version can be resolved, `MCPGEN006` when `[McpToolBody]` is combined with a body parameter. Info-level hints: `MCPGEN004`/`MCPGEN005` for thin descriptions, `MCPGEN007` for a POST/PUT/PATCH tool that sends no body, `MCPGEN008` for a GET/DELETE tool that sends an inferred JSON body.
+- **Safety hints from HTTP verbs.** MCP tool annotations are derived from the verb: GET is read-only and idempotent; POST, PUT, PATCH, and DELETE are flagged destructive (PUT and DELETE also idempotent). Exposing a destructive operation raises a build warning until you acknowledge it with `[McpTool(AllowDestructive = true)]`. A POST that only reads (a search, a quote, a preview) takes `[McpTool(ReadOnly = true)]` instead. See [Safety hints](#safety-hints).
+- **MCPGEN diagnostics.** Build-time warnings keep your tool surface honest: `MCPGEN001` when a tool has no description, `MCPGEN002` when a destructive operation is exposed without acknowledgement, `MCPGEN003` when a versioned route token is present but no API version can be resolved, `MCPGEN006` when `[McpToolBody]` is combined with a body parameter. Error `MCPGEN009` when one `[McpTool]` sets `ReadOnly = true` together with `AllowDestructive = true` or `Destructive = true`. Info-level hints: `MCPGEN004`/`MCPGEN005` for thin descriptions, `MCPGEN007` for a POST/PUT/PATCH tool that sends no body, `MCPGEN008` for a GET/DELETE tool that sends an inferred JSON body.
 - **API versioning.** URL-segment versioning (`Asp.Versioning` and the legacy `Microsoft.AspNetCore.Mvc.Versioning`) works out of the box. No changes to your controllers are required; see the [API versioning](#api-versioning) section below.
 - **Per-parameter descriptions.** XML `<param name="x">...</param>` doc comments on a `[McpTool]` action are emitted as `[Description]` on the generated tool's input parameters and surfaced in the MCP `inputSchema`, so agents see them alongside the type.
 - **Validation-constraint schema.** DataAnnotations on action or handler parameters (`[Range]`, `[StringLength]`, `[MinLength]`, `[MaxLength]`, `[RegularExpression]`, `[Required]`) are copied onto the generated tool's input parameters. The MCP SDK surfaces them as JSON Schema constraints (`minimum`, `maximum`, `minLength`, `maxLength`, `pattern`). No extra configuration is needed. See [Validation-constraint schema](#validation-constraint-schema).
@@ -292,6 +292,44 @@ When the per-tool limit elapses, the agent gets a tool error naming the call and
 The loopback `HttpClient` is a typed client named `McpEndpointsOptions.HttpClientName`, so `services.AddHttpClient(McpEndpointsOptions.HttpClientName)` reaches it as well (delegating handlers, a primary handler, Polly).
 
 **A timeout or retry does not undo a write.** When a call times out, the endpoint keeps running: a booking or payment can commit after the agent was told the call failed, and an agent (or a retry handler) that tries again makes it twice. For tools marked `AllowDestructive`, set a `Timeout` longer than the endpoint takes, make the endpoint idempotent (an idempotency key, or a check for an existing record), and keep retry handlers to idempotent requests.
+
+---
+
+## Safety hints
+
+Every tool carries the MCP hints `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`. By default they come from the HTTP verb:
+
+| Verb | readOnly | destructive | idempotent |
+|---|---|---|---|
+| GET, HEAD | yes | no | yes |
+| POST, PATCH | no | yes | no |
+| PUT, DELETE | no | yes | yes |
+
+`openWorldHint` is `false`. A destructive tool raises build warning `MCPGEN002` until you acknowledge it with `AllowDestructive = true`.
+
+Many APIs use POST for reads: searches with large filter bodies, price calculations, previews, lookups by a list of ids. Clients that trust the hints block or prompt on such a tool. Correct the hints on `[McpTool]` (1.9.0+):
+
+```csharp
+[HttpPost("search")]
+[McpTool(ReadOnly = true)]               // readOnly, not destructive, idempotent; no MCPGEN002
+public Task<SearchResponse> Search(SearchRequest request) => ...;
+
+[HttpPost("drafts")]
+[McpTool(Destructive = false)]           // a write that only adds: not read-only, not destructive, no MCPGEN002
+public Task<Draft> CreateDraft(DraftRequest request) => ...;
+```
+
+| Property | Effect |
+|---|---|
+| `ReadOnly = true` | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true` unless `Idempotent` is set. No `MCPGEN002`. |
+| `Destructive = false` | Not destructive and not read-only. No `MCPGEN002`. |
+| `Destructive = true` | Destructive and not read-only, whatever the verb. `MCPGEN002` until `AllowDestructive = true`. |
+| `Idempotent` | Sets `idempotentHint`. |
+| `OpenWorld` | Sets `openWorldHint` (default `false`). |
+
+Only the properties you set override the verb. They work on controller actions, minimal-API handlers and inline lambdas. On a controller class each one is a default for the class's actions, and an action's explicit value wins. Setting `ReadOnly = true` together with `AllowDestructive = true` or `Destructive = true` on the same attribute is build error `MCPGEN009`; a class with `AllowDestructive = true` and an action with `ReadOnly = true` is fine.
+
+The final hints also flow into the [generated catalog](#help-agents-find-the-right-tool-150) (`McpToolDescriptor.ReadOnly`/`Destructive`), `search_tools` results, the served `/llms.txt`, the server card and the read intent of the `search_tools` ranking. They are not part of the [manifest hash](#tool-manifest-integrity-hash).
 
 ---
 
@@ -882,7 +920,7 @@ No. McpIt is a library. Your ASP.NET Core app becomes the MCP server, using the 
 No. It reads your C# code at compile time (attributes, routes, parameters, DataAnnotations, XML doc comments).
 
 **Are all my endpoints exposed?**
-No. Exposure is opt-in: only endpoints marked `[McpTool]` become tools. POST, PUT, PATCH and DELETE endpoints raise build warning `MCPGEN002` until you acknowledge them with `AllowDestructive = true`.
+No. Exposure is opt-in: only endpoints marked `[McpTool]` become tools. POST, PUT, PATCH and DELETE endpoints raise build warning `MCPGEN002` until you acknowledge them with `AllowDestructive = true`. A POST that only reads takes `ReadOnly = true` instead.
 
 **Does it support Native AOT?**
 Not fully yet. The runtime library passes the trim and AOT analyzers, but generated tools call an invoker overload marked `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, and MVC itself is not AOT-compatible. See [Native AOT](#native-aot).
@@ -919,7 +957,7 @@ More questions (authentication, minimal APIs, output size, versioning): [docs/fa
 
 # McpIt FAQ
 
-Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.8.2 (current NuGet release) unless marked otherwise.
+Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.9.0 (current NuGet release) unless marked otherwise.
 
 - Package: [`McpIt` on NuGet](https://www.nuget.org/packages/McpIt)
 - Source: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
@@ -1028,7 +1066,7 @@ It is already there: `McpIt` depends on `ModelContextProtocol.AspNetCore` (1.4.0
 
 ### What exactly does the source generator produce?
 
-For each `[McpTool]` endpoint, a static class marked `[McpServerToolType]` with a method marked `[McpServerTool(Name, Title, ReadOnly, Destructive, Idempotent, OpenWorld = false)]`. Its parameters mirror the endpoint's route, query and body parameters, with `[Description]` and DataAnnotations copied over. A parameter ASP.NET Core treats as optional (a default value, a nullable type, or a reference type in a `#nullable disable` context) keeps its default, or gets `= null`, so it is not in the schema's `required` list and the agent can leave it out. It also emits `McpIt.Generated.McpItManifest` (tool names, a JSON manifest and an aggregate SHA-256 hash) and, from 1.5.0, `McpIt.Generated.McpItToolCatalog` (an `internal` build-time list of tool descriptors).
+For each `[McpTool]` endpoint, a static class marked `[McpServerToolType]` with a method marked `[McpServerTool(Name, Title, ReadOnly, Destructive, Idempotent, OpenWorld)]` (the hints come from the HTTP verb or the `[McpTool]` overrides; `OpenWorld` is `false` unless set). Its parameters mirror the endpoint's route, query and body parameters, with `[Description]` and DataAnnotations copied over. A parameter ASP.NET Core treats as optional (a default value, a nullable type, or a reference type in a `#nullable disable` context) keeps its default, or gets `= null`, so it is not in the schema's `required` list and the agent can leave it out. It also emits `McpIt.Generated.McpItManifest` (tool names, a JSON manifest and an aggregate SHA-256 hash) and, from 1.5.0, `McpIt.Generated.McpItToolCatalog` (an `internal` build-time list of tool descriptors).
 
 ### Does McpIt need an OpenAPI or Swagger document?
 
@@ -1057,6 +1095,10 @@ No. Only endpoints marked `[McpTool]` become tools.
 ### How do I avoid exposing a destructive endpoint by accident?
 
 POST, PUT, PATCH and DELETE endpoints are marked destructive in the MCP tool annotations, and the build emits warning `MCPGEN002` until you acknowledge the endpoint with `[McpTool(AllowDestructive = true)]`. GET is marked read-only and idempotent.
+
+### My POST search is labelled destructive. How do I mark it read-only?
+
+Set `[McpTool(ReadOnly = true)]` (1.9.0+, [#36](https://github.com/tmatiashvili/McpIt/issues/36)). The tool becomes `readOnlyHint: true`, `destructiveHint: false` and `idempotentHint: true` (unless you set `Idempotent`), and `MCPGEN002` is not reported. Use it for POST endpoints that only read: searches, price calculations, previews, lookups by a list of ids. For a write that only adds (creating a draft), set `Destructive = false` instead. `Idempotent` and `OpenWorld` set those hints too. On a controller class these properties are defaults for its actions. `ReadOnly = true` together with `AllowDestructive = true` or `Destructive = true` on the same attribute is build error `MCPGEN009`. The hints are not part of the manifest hash.
 
 ### My API requires a Bearer token or an API key. How do agents authenticate?
 
@@ -1279,7 +1321,7 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 | Keeps tool in sync with the endpoint | Manual | Regenerated on every build |
 | Input schema | From the tool method's parameters | From the endpoint's route, query and body parameters, plus DataAnnotations |
 | Descriptions | `[Description]` on the tool method | XML `<summary>` / `<param>` or `[Description]` on the endpoint |
-| Safety annotations | Set by hand | Derived from the HTTP verb; destructive endpoints need `AllowDestructive = true` |
+| Safety annotations | Set by hand | Derived from the HTTP verb, overridable per tool (`ReadOnly`, `Destructive`, `Idempotent`, `OpenWorld`); destructive endpoints need `AllowDestructive = true` |
 | Execution | Your tool method's code | Loopback HTTP call into your endpoint (full pipeline) |
 | Response shaping | Your code | `[McpToolOutput(Fields, MaxItems, MaxLength)]` |
 | Auth to protected endpoints | Your code | `ForwardAuthorization`, `ForwardedHeaders`, `ForwardClientAddress`, `RequiredScope` |
@@ -1305,6 +1347,33 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
+
+## [1.9.0] - 2026-12-04
+
+### Added
+
+- **Safety hints set per tool: `ReadOnly`, `Destructive`, `Idempotent`, `OpenWorld` on
+  `[McpTool]`** ([#36](https://github.com/tmatiashvili/McpIt/issues/36)). The MCP hints came only
+  from the HTTP verb, so every POST tool was `readOnlyHint: false, destructiveHint: true`, also a
+  search, a price calculation, a preview or a lookup by a list of ids. In one API with about 150
+  tools, 53 of 95 POST tools were reads labelled destructive; clients that trust the hints block
+  or prompt on them, and `AllowDestructive = true` (needed to silence `MCPGEN002`) confirmed the
+  wrong label. `[McpTool(ReadOnly = true)]` makes a tool `readOnlyHint: true`,
+  `destructiveHint: false` and `idempotentHint: true` (unless `Idempotent` is set), and
+  suppresses `MCPGEN002`. `Destructive = false` marks a write that only adds (creating a draft):
+  not destructive, not read-only, no `MCPGEN002`. `Destructive = true` forces `readOnlyHint: false`
+  and still needs `AllowDestructive`. `Idempotent` and `OpenWorld` set those hints (`OpenWorld`
+  stays `false` by default). Only properties you set override the verb, which keeps its defaults
+  (GET/HEAD read-only; POST/PATCH destructive, not idempotent; PUT/DELETE destructive,
+  idempotent). They work on controller actions, minimal-API method groups and lambdas, and on a
+  controller class as per-property defaults for its actions (an action's explicit value wins).
+  The final hints also go into `McpItToolCatalog` (`McpToolDescriptor.ReadOnly`/`Destructive`),
+  `search_tools` results, the served `/llms.txt`, the server card and the read intent of the
+  `search_tools` ranker. They are not part of the manifest hash, so hashes do not change.
+- **`MCPGEN009` (Error): conflicting safety hints**
+  ([#36](https://github.com/tmatiashvili/McpIt/issues/36)). Reported when one `[McpTool]` sets
+  `ReadOnly = true` together with `AllowDestructive = true` or `Destructive = true`. A controller
+  class with `AllowDestructive = true` and an action with `ReadOnly = true` is fine.
 
 ## [1.8.2] - 2026-12-04
 

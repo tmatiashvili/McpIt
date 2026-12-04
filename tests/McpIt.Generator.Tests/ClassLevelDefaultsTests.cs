@@ -141,4 +141,146 @@ public class ClassLevelDefaultsTests
         var result = GeneratorTestHarness.Run(src);
         Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN002");
     }
+    // ------------------------------------------------------------------ #36 safety-hint defaults
+
+    private static string SafetyController(string classAttr, string actions) => $$"""
+        using McpIt;
+        using Microsoft.AspNetCore.Mvc;
+        namespace Demo;
+        public record Filter(string Text);
+        [Route("search")]
+        {{classAttr}}
+        public class SearchController : ControllerBase
+        {
+            {{actions}}
+        }
+        """;
+
+    // The [McpServerTool(...)] line of one generated tool, picked by tool name.
+    private static string ToolLine(GeneratorResult result, string toolName)
+    {
+        var line = result.AllGeneratedSource.Split('\n')
+            .FirstOrDefault(l => l.Contains("McpServerTool(Name = \"" + toolName + "\""));
+        Assert.True(line is not null, "tool " + toolName + " not generated:\n" + result.AllGeneratedSource);
+        return line!;
+    }
+
+    [Fact]
+    public void Class_level_ReadOnly_applies_to_post_actions()
+    {
+        var result = GeneratorTestHarness.Run(SafetyController("[McpTool(ReadOnly = true)]", """
+            /// <summary>Searches with a filter body.</summary>
+            [HttpPost("a")]
+            [McpTool]
+            public string Find([FromBody] Filter f) => "ok";
+            """));
+
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = true", ToolLine(result, "find"));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN002");
+    }
+
+    [Fact]
+    public void Action_level_safety_hints_win_per_property_over_class_defaults()
+    {
+        var result = GeneratorTestHarness.Run(SafetyController(
+            "[McpTool(ReadOnly = true, OpenWorld = true, AllowDestructive = true)]", """
+            /// <summary>Searches with a filter body.</summary>
+            [HttpPost("a")]
+            [McpTool]
+            public string Find([FromBody] Filter f) => "ok";
+
+            /// <summary>Saves a search for later.</summary>
+            [HttpPost("b")]
+            [McpTool(ReadOnly = false)]
+            public string Save([FromBody] Filter f) => "ok";
+
+            /// <summary>Searches the local index only.</summary>
+            [HttpPost("c")]
+            [McpTool(OpenWorld = false)]
+            public string Local([FromBody] Filter f) => "ok";
+
+            /// <summary>Searches and resets the counter.</summary>
+            [HttpPost("d")]
+            [McpTool(Idempotent = false)]
+            public string Counted([FromBody] Filter f) => "ok";
+
+            /// <summary>Searches and drops stale results.</summary>
+            [HttpPost("e")]
+            [McpTool(Destructive = true)]
+            public string Purge([FromBody] Filter f) => "ok";
+            """));
+
+        // Class default only.
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true", ToolLine(result, "find"));
+        // ReadOnly = false on the action undoes the class ReadOnly and its implications (POST verb values).
+        Assert.Contains("ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true", ToolLine(result, "save"));
+        // OpenWorld overridden, the rest inherited.
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false", ToolLine(result, "local"));
+        // Idempotent overridden; still read-only.
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = false, OpenWorld = true", ToolLine(result, "counted"));
+        // Action Destructive = true beats the class ReadOnly (more specific attribute wins), and the
+        // idempotent value ReadOnly implied goes back to the verb's: a POST write is not safe to retry.
+        Assert.Contains("ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true", ToolLine(result, "purge"));
+    }
+
+    [Fact]
+    public void Class_ReadOnly_with_action_Destructive_keeps_verb_idempotency_for_writes()
+    {
+        var result = GeneratorTestHarness.Run(SafetyController("[McpTool(ReadOnly = true)]", """
+            /// <summary>Patches the saved filter in place.</summary>
+            [HttpPatch("p")]
+            [McpTool(Destructive = true, AllowDestructive = true)]
+            public string Patch([FromBody] Filter f) => "ok";
+
+            /// <summary>Replaces the saved filter.</summary>
+            [HttpPut("u")]
+            [McpTool(Destructive = true, AllowDestructive = true)]
+            public string Replace([FromBody] Filter f) => "ok";
+
+            /// <summary>Replaces the saved filter, counting each call.</summary>
+            [HttpPut("c")]
+            [McpTool(Destructive = true, AllowDestructive = true, Idempotent = false)]
+            public string Counted([FromBody] Filter f) => "ok";
+            """));
+
+        Assert.Contains("ReadOnly = false, Destructive = true, Idempotent = false", ToolLine(result, "patch"));
+        Assert.Contains("ReadOnly = false, Destructive = true, Idempotent = true", ToolLine(result, "replace"));
+        Assert.Contains("ReadOnly = false, Destructive = true, Idempotent = false", ToolLine(result, "counted"));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id is "MCPGEN002" or "MCPGEN009");
+    }
+
+    [Fact]
+    public void Action_ReadOnly_beats_class_Destructive_and_class_Idempotent_beats_ReadOnly_implication()
+    {
+        var result = GeneratorTestHarness.Run(SafetyController(
+            "[McpTool(Destructive = true, Idempotent = false, AllowDestructive = true)]", """
+            /// <summary>Searches with a filter body.</summary>
+            [HttpGet("a")]
+            [McpTool(ReadOnly = true)]
+            public string Find(string q) => "ok";
+
+            /// <summary>Gets a page and clears it.</summary>
+            [HttpGet("b")]
+            [McpTool]
+            public string Take(string q) => "ok";
+            """));
+
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = false", ToolLine(result, "find"));
+        Assert.Contains("ReadOnly = false, Destructive = true, Idempotent = false", ToolLine(result, "take"));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN009");
+    }
+
+    [Fact]
+    public void Class_level_Destructive_false_silences_MCPGEN002_for_post_actions()
+    {
+        var result = GeneratorTestHarness.Run(SafetyController("[McpTool(Destructive = false)]", """
+            /// <summary>Creates a draft search.</summary>
+            [HttpPost("a")]
+            [McpTool]
+            public string Draft([FromBody] Filter f) => "ok";
+            """));
+
+        Assert.Contains("ReadOnly = false, Destructive = false, Idempotent = false", ToolLine(result, "draft"));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN002");
+    }
 }

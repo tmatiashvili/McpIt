@@ -49,7 +49,7 @@ public class TitleAndOpenWorldEmitTests
     }
 
     [Fact]
-    public void OpenWorld_is_always_false()
+    public void OpenWorld_defaults_to_false()
     {
         var src = Wrap("""
             /// <summary>Gets an order.</summary>

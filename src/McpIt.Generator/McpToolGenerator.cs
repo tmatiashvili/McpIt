@@ -56,11 +56,13 @@ public sealed class McpToolGenerator : IIncrementalGenerator
                     Diagnostics.MissingDescription, loc.ToLocation(), model.ToolName));
             }
 
-            if (model.Destructive && !model.AllowDestructive && model.Location is { } dloc)
+            if (model.Destructive && !model.AllowDestructive && model.SafetyConflict is null && model.Location is { } dloc)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
                     Diagnostics.DestructiveOperation, dloc.ToLocation(), model.ToolName));
             }
+
+            ReportSafetyConflict(spc, model);
 
             // A leftover apiVersion token after substitution means no version attribute resolved.
             if (model.RouteTemplate.IndexOf("apiVersion", System.StringComparison.OrdinalIgnoreCase) >= 0
@@ -106,9 +108,11 @@ public sealed class McpToolGenerator : IIncrementalGenerator
                 spc.ReportDiagnostic(Diagnostic.Create(
                     Diagnostics.MissingDescription, loc.ToLocation(), model.ToolName));
 
-            if (model.Destructive && !model.AllowDestructive && model.Location is { } dloc)
+            if (model.Destructive && !model.AllowDestructive && model.SafetyConflict is null && model.Location is { } dloc)
                 spc.ReportDiagnostic(Diagnostic.Create(
                     Diagnostics.DestructiveOperation, dloc.ToLocation(), model.ToolName));
+
+            ReportSafetyConflict(spc, model);
 
             DiscoverabilityLint.Report(spc, model);
             RequestBodyLint.Report(spc, model);
@@ -140,6 +144,14 @@ public sealed class McpToolGenerator : IIncrementalGenerator
 
     // Predicate: cheap syntactic filter to select potential MapGet/... call sites.
     // Requires a member-access expression so we have a receiver (no bare MapGet(...)).
+    // MCPGEN009 (#36): one [McpTool] says ReadOnly = true and AllowDestructive/Destructive = true.
+    private static void ReportSafetyConflict(SourceProductionContext spc, EndpointModel model)
+    {
+        if (model.SafetyConflict is { } conflict && model.Location is { } loc)
+            spc.ReportDiagnostic(Diagnostic.Create(
+                Diagnostics.ConflictingSafetyHints, loc.ToLocation(), model.ToolName, conflict));
+    }
+
     private static bool IsMapMethodInvocation(SyntaxNode node)
     {
         if (node is not InvocationExpressionSyntax invoc) return false;

@@ -172,4 +172,78 @@ public class DiagnosticsTests
         Assert.Contains("registered service", message);
         Assert.Contains("[FromServices]", message);
     }
+    // ------------------------------------------------------------------ MCPGEN009 (#36)
+
+    private static string WithClassAttr(string classAttr, string method) => $$"""
+        using McpIt;
+        using Microsoft.AspNetCore.Mvc;
+        namespace Demo;
+        [Route("orders")]
+        {{classAttr}}
+        public class OrdersController : ControllerBase { {{method}} }
+        """;
+
+    [Theory]
+    [InlineData("ReadOnly = true, AllowDestructive = true", "AllowDestructive")]
+    [InlineData("ReadOnly = true, Destructive = true", "Destructive = true")]
+    public void MCPGEN009_when_action_attribute_combines_ReadOnly_with_destructive(string args, string mentioned)
+    {
+        var result = GeneratorTestHarness.Run(Wrap($$"""
+            /// <summary>Searches orders with a large filter body.</summary>
+            [HttpPost("search")]
+            [McpTool({{args}})]
+            public string Search(int id) => "ok";
+            """));
+
+        var d = Assert.Single(result.Diagnostics, x => x.Id == "MCPGEN009");
+        Assert.Equal(DiagnosticSeverity.Error, d.Severity);
+        Assert.Contains("'search'", d.GetMessage());
+        Assert.Contains(mentioned, d.GetMessage());
+        Assert.Equal("Input.cs", d.Location.GetLineSpan().Path);
+        // The build already fails on MCPGEN009; no redundant MCPGEN002 next to it.
+        Assert.DoesNotContain(result.Diagnostics, x => x.Id == "MCPGEN002");
+    }
+
+    [Theory]
+    [InlineData("[McpTool(ReadOnly = true, AllowDestructive = true)]")]
+    [InlineData("[McpTool(ReadOnly = true, Destructive = true)]")]
+    public void MCPGEN009_when_class_attribute_combines_ReadOnly_with_destructive(string classAttr)
+    {
+        var result = GeneratorTestHarness.Run(WithClassAttr(classAttr, """
+            /// <summary>Searches orders with a large filter body.</summary>
+            [HttpPost("search")]
+            [McpTool]
+            public string Search(int id) => "ok";
+            """));
+
+        Assert.Contains(result.Diagnostics, x => x.Id == "MCPGEN009" && x.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void No_MCPGEN009_for_class_AllowDestructive_and_action_ReadOnly()
+    {
+        var result = GeneratorTestHarness.Run(WithClassAttr("[McpTool(AllowDestructive = true)]", """
+            /// <summary>Searches orders with a large filter body.</summary>
+            [HttpPost("search")]
+            [McpTool(ReadOnly = true)]
+            public string Search(int id) => "ok";
+            """));
+
+        Assert.DoesNotContain(result.Diagnostics, x => x.Id == "MCPGEN009");
+        Assert.DoesNotContain(result.Diagnostics, x => x.Id == "MCPGEN002");
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = true", result.AllGeneratedSource);
+    }
+
+    [Fact]
+    public void No_MCPGEN009_for_ReadOnly_false_with_AllowDestructive()
+    {
+        var result = GeneratorTestHarness.Run(Wrap("""
+            /// <summary>Creates an order from the given id.</summary>
+            [HttpPost]
+            [McpTool(ReadOnly = false, AllowDestructive = true, Destructive = true)]
+            public string Create(int id) => "ok";
+            """));
+
+        Assert.DoesNotContain(result.Diagnostics, x => x.Id == "MCPGEN009");
+    }
 }

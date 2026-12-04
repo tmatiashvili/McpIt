@@ -354,4 +354,35 @@ public class ToolCatalogTests
             result.AllGeneratedSource);
         Assert.DoesNotContain("lookup\")]", result.AllGeneratedSource);
     }
+    // #36: the catalog carries the final safety hints, not the verb-derived ones.
+    [Fact]
+    public void Catalog_carries_explicit_safety_hints()
+    {
+        var src = """
+            using McpIt;
+            using Microsoft.AspNetCore.Mvc;
+            namespace Demo;
+
+            [Route("api/orders")]
+            public class OrdersController : ControllerBase
+            {
+                /// <summary>Searches orders with a large filter body.</summary>
+                [HttpPost("search")]
+                [McpTool(ReadOnly = true)]
+                public string Search(int page) => "ok";
+
+                /// <summary>Gets an order and purges it from the cache.</summary>
+                [HttpGet("{id}")]
+                [McpTool(Destructive = true, AllowDestructive = true)]
+                public string Take(int id) => "ok";
+            }
+            """;
+
+        var result = GeneratorTestHarness.Run(src);
+        AssertCompiles(result);
+        var catalog = Catalog(result);
+
+        Assert.Matches("McpToolDescriptor\\(\"search\"\\) \\{[^\\n]*ReadOnly = true, Destructive = false", catalog);
+        Assert.Matches("McpToolDescriptor\\(\"take\"\\) \\{[^\\n]*ReadOnly = false, Destructive = true", catalog);
+    }
 }

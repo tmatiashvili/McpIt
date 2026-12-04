@@ -126,7 +126,12 @@ public sealed record EndpointModel(
     // (#33) False when the endpoint cannot read a body that [McpToolBody] would send: a minimal-API
     // handler without HttpContext/HttpRequest/Stream/PipeReader/IHttpContextAccessor, or any
     // endpoint that reads an IFormCollection. Silences MCPGEN007.
-    bool CanUseToolBody = true)
+    bool CanUseToolBody = true,
+    // [McpTool(OpenWorld)] (#36): the openWorldHint; false unless set on the action or class.
+    bool OpenWorld = false,
+    // (#36) Set when one [McpTool] combines ReadOnly = true with AllowDestructive = true or
+    // Destructive = true; the MCPGEN009 detail text. Null otherwise.
+    string? SafetyConflict = null)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 

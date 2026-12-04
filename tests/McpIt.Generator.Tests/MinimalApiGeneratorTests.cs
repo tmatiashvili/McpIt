@@ -533,4 +533,82 @@ public class MinimalApiGeneratorTests
         Assert.Contains("items/{id}", result.AllGeneratedSource);
         Assert.DoesNotContain("api/items", result.AllGeneratedSource);
     }
+    // -------------------------------------------------------------------------
+    // #36: explicit safety hints on method groups and generic-stub lambdas
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void MethodGroup_Post_ReadOnly_and_OpenWorld_are_emitted_without_MCPGEN002()
+    {
+        var src = Wrap(
+            handlers: """
+                public static class Handlers
+                {
+                    /// <summary>Calculates a price for the given item.</summary>
+                    [McpTool(ReadOnly = true, OpenWorld = true)]
+                    public static string CalcPrice(int id) => "ok";
+                }
+                """,
+            registrations: """app.MapPost("/prices/{id}", Handlers.CalcPrice);""");
+
+        var result = GeneratorTestHarness.Run(src);
+
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true", result.AllGeneratedSource);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN002");
+        Assert.DoesNotContain(result.CompilationDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void MethodGroup_Destructive_and_Idempotent_overrides_are_emitted()
+    {
+        var src = Wrap(
+            handlers: """
+                public static class Handlers
+                {
+                    /// <summary>Creates a draft for the given item.</summary>
+                    [McpTool(Destructive = false, Idempotent = true)]
+                    public static string Draft(int id) => "ok";
+                }
+                """,
+            registrations: """app.MapPost("/drafts/{id}", Handlers.Draft);""");
+
+        var result = GeneratorTestHarness.Run(src);
+
+        Assert.Contains("ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false", result.AllGeneratedSource);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN002");
+    }
+
+    [Fact]
+    public void MethodGroup_ReadOnly_with_AllowDestructive_reports_MCPGEN009()
+    {
+        var src = Wrap(
+            handlers: """
+                public static class Handlers
+                {
+                    /// <summary>Calculates a price for the given item.</summary>
+                    [McpTool(ReadOnly = true, AllowDestructive = true)]
+                    public static string CalcPrice(int id) => "ok";
+                }
+                """,
+            registrations: """app.MapPost("/prices/{id}", Handlers.CalcPrice);""");
+
+        var result = GeneratorTestHarness.Run(src);
+
+        var d = Assert.Single(result.Diagnostics, x => x.Id == "MCPGEN009");
+        Assert.Equal(DiagnosticSeverity.Error, d.Severity);
+        Assert.Contains("'calcPrice'", d.GetMessage());
+    }
+
+    [Fact]
+    public void GenericStub_Lambda_Post_ReadOnly_is_emitted_without_MCPGEN002()
+    {
+        var src = Wrap(
+            handlers: "",
+            registrations: """app.MapPost("/search", [McpTool(ReadOnly = true)] (int page) => "ok");""");
+
+        var result = GeneratorTestHarness.Run(src);
+
+        Assert.Contains("ReadOnly = true, Destructive = false, Idempotent = true", result.AllGeneratedSource);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN002");
+    }
 }

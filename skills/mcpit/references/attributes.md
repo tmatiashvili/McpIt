@@ -4,13 +4,18 @@
 
 On a controller action, a named minimal-API handler method, or an inline lambda. On a controller
 class it only sets defaults (`NamePrefix`, `Category`, `StructuredOutput`, `TimeoutSeconds`, `AlwaysListed`) for that class's annotated actions and
-exposes nothing by itself.
+exposes nothing by itself. `ReadOnly`, `Destructive`, `Idempotent` and `OpenWorld` on the class
+are defaults too; an action's explicit value wins.
 
 | Property | Purpose |
 |---|---|
 | `Name` | Tool name. Default: camelCase method name, minus a trailing `Async` on `Task`/`ValueTask` returns (kept if that would collide with another tool). Inline lambdas default to `{verb}_{route}`, e.g. `get_ping_name`. An explicit name disables the API-version suffix. |
 | `Title` | Display title clients may show. Default: method name in title case, `Async` suffix dropped as for `Name` (empty for lambdas). |
 | `AllowDestructive` | Required acknowledgement for POST/PUT/PATCH/DELETE; otherwise `MCPGEN002`. A timed-out or retried call can still commit, so make slow writes idempotent and set `McpEndpointsOptions.Timeout` above their duration. |
+| `ReadOnly` | 1.9.0+. `true`: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true` unless `Idempotent` is set; no `MCPGEN002`. For POST reads: searches, calculations, previews, lookups by a list of ids. Not with `AllowDestructive = true` or `Destructive = true` on the same attribute (`MCPGEN009`). |
+| `Destructive` | 1.9.0+. `false`: a write that only adds (creating a draft); not destructive, no `MCPGEN002` (a write verb stays not read-only, a GET stays read-only). `true`: destructive and not read-only whatever the verb; needs `AllowDestructive`. |
+| `Idempotent` | 1.9.0+. Sets `idempotentHint`. |
+| `OpenWorld` | 1.9.0+. Sets `openWorldHint` (default `false`). |
 | `RequiredScope` | OAuth scope the caller must have, checked before the loopback call. |
 | `NamePrefix` | Class-level prefix applied to the names of its actions' tools. |
 | `Category` | 1.5.0+. Grouping for search and discovery. Class-level value is the default. |
@@ -40,11 +45,25 @@ carry no `structuredContent`.
 
 | Verb | readOnly | destructive | idempotent |
 |---|---|---|---|
-| GET | yes | no | yes |
+| GET, HEAD | yes | no | yes |
 | POST, PATCH | no | yes | no |
 | PUT, DELETE | no | yes | yes |
 
-All tools emit `openWorldHint: false`.
+`openWorldHint` is `false` unless `OpenWorld` is set. Only the hint properties you set override the
+verb (1.9.0+):
+
+```csharp
+[HttpPost("search")]
+[McpTool(ReadOnly = true)]        // readOnly, not destructive, idempotent; no MCPGEN002
+public Task<SearchResponse> Search(SearchRequest request) => ...;
+
+[HttpPost("drafts")]
+[McpTool(Destructive = false)]    // adds only: not destructive, not read-only; no MCPGEN002
+public Task<Draft> CreateDraft(DraftRequest request) => ...;
+```
+
+The final hints go into `McpItToolCatalog` (`ReadOnly`/`Destructive`), `search_tools` results,
+`/llms.txt` and the server card. They are not part of the manifest hash.
 
 ### Descriptions
 

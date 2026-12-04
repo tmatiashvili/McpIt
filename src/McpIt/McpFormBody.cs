@@ -1,9 +1,15 @@
 using System;
+using System.Buffers;
 using System.Collections;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Globalization;
+using System.IO;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
 using ModelContextProtocol;
 
 namespace McpIt;
@@ -84,6 +90,30 @@ public sealed class McpFormBody
     }
 
     /// <summary>
+    /// (1.8.0+) Adds the parts of a collection of objects under indexed names, as model binding reads
+    /// a <c>List&lt;Item&gt;</c> or <c>Item[]</c> member of a <c>[FromForm]</c> model:
+    /// <paramref name="addItem"/> is called with <c>name[0]</c>, <c>name[1]</c>, ... and adds that
+    /// item's parts (<c>name[0].Title</c>, <c>name[0].File</c>). Null items are skipped without
+    /// leaving a gap in the indexes, since model binding stops at the first missing index.
+    /// </summary>
+    /// <returns>This instance, for chaining.</returns>
+    public McpFormBody AddItems<T>(string name, IEnumerable<T?>? items, Action<McpFormBody, string, T> addItem)
+        where T : class
+    {
+        if (name is null) throw new ArgumentNullException(nameof(name));
+        if (addItem is null) throw new ArgumentNullException(nameof(addItem));
+        if (items is null) return this;
+        var index = 0;
+        foreach (var item in items)
+        {
+            if (item is null) continue;
+            addItem(this, name + "[" + index.ToString(CultureInfo.InvariantCulture) + "]", item);
+            index++;
+        }
+        return this;
+    }
+
+    /// <summary>
     /// Builds the <c>multipart/form-data</c> content: one text part per field, then one file part
     /// per file with its file name and content type.
     /// </summary>
@@ -94,27 +124,115 @@ public sealed class McpFormBody
     /// </param>
     /// <exception cref="McpException">
     /// A file's content is not valid base64 (or a non-base64 <c>data:</c> URL), its content type is
-    /// not a valid MIME type, or the files are larger than <paramref name="maxUploadBytes"/>. The
-    /// MCP SDK returns the message to the agent as a tool error.
+    /// not a valid MIME type, the files are larger than <paramref name="maxUploadBytes"/>, a file
+    /// has both or neither of <c>contentBase64</c> and <c>resourceUri</c>, or a file names a
+    /// <see cref="McpFileArgument.ResourceUri"/> (this overload has no resolver; use
+    /// <see cref="ToMultipartContentAsync"/>). The MCP SDK returns the message to the agent as a tool
+    /// error.
     /// </exception>
     public MultipartFormDataContent ToMultipartContent(long maxUploadBytes = DefaultMaxUploadBytes)
+        => Build(Prepare(maxUploadBytes, resolverEnabled: false, out _));
+
+    /// <summary>
+    /// (1.8.0+) Builds the <c>multipart/form-data</c> content as <see cref="ToMultipartContent"/> does,
+    /// and reads files given by <see cref="McpFileArgument.ResourceUri"/> through
+    /// <see cref="McpEndpointsOptions.FileResolver"/>. Resolved content is read up to the remaining
+    /// <see cref="McpEndpointsOptions.MaxUploadBytes"/> (at most one byte past it, to detect an
+    /// oversized file) and sent as is, without base64.
+    /// </summary>
+    /// <param name="options">
+    /// <see cref="McpEndpointsOptions.MaxUploadBytes"/>, <see cref="McpEndpointsOptions.FileResolver"/>
+    /// and <see cref="McpEndpointsOptions.FileResolveTimeout"/> apply.
+    /// </param>
+    /// <param name="httpContext">The incoming MCP request, passed to the resolver; <c>null</c> outside one.</param>
+    /// <param name="cancellationToken">Cancels resolving and reading.</param>
+    /// <exception cref="McpException">
+    /// As for <see cref="ToMultipartContent"/>; also when resource URIs are used without a resolver,
+    /// a URI is not absolute, the resolver returns <c>null</c>, throws or times out, or the resolved
+    /// content is too large. Messages never include a resolver exception's message.
+    /// </exception>
+    public async Task<MultipartFormDataContent> ToMultipartContentAsync(
+        McpEndpointsOptions options, HttpContext? httpContext = null, CancellationToken cancellationToken = default)
     {
-        // Check sizes and formats first, so nothing is decoded (or allocated) for a call that fails.
-        var prepared = new (string Name, string FileName, string ContentType, string Base64, int Length)[_files.Count];
+        if (options is null) throw new ArgumentNullException(nameof(options));
+        var max = options.MaxUploadBytes;
+        var prepared = Prepare(max, options.FileResolver is not null, out var total);
+
+        foreach (var file in prepared)
+        {
+            if (file.ResourceUri is not { } uri) continue;
+            var argument = file.Argument;
+            var context = new McpFileResolveContext(file.Name, argument, max - total, httpContext);
+            var (bytes, length, resolvedName, resolvedType) = await ResolveAsync(
+                options.FileResolver!, uri, context, max, options.FileResolveTimeout, cancellationToken).ConfigureAwait(false);
+            total += length;
+            file.Bytes = bytes;
+            file.Length = length;
+            file.FileName = SafeFileName(string.IsNullOrWhiteSpace(argument.FileName) ? resolvedName : argument.FileName);
+            file.ContentType = ContentTypeOf(file.Name, argument.ContentType, resolvedType);
+        }
+        return Build(prepared);
+    }
+
+    // A file part before it is built: base64 text to decode, or bytes a resolver returned.
+    private sealed class PreparedFile
+    {
+        public PreparedFile(string name, McpFileArgument argument) => (Name, Argument) = (name, argument);
+        public string Name { get; }
+        public McpFileArgument Argument { get; }
+        public Uri? ResourceUri { get; set; }
+        public string FileName { get; set; } = string.Empty;
+        public string ContentType { get; set; } = DefaultContentType;
+        public string? Base64 { get; set; }
+        public byte[]? Bytes { get; set; }
+        public int Length { get; set; }
+    }
+
+    // Checks every file's shape, formats and base64 sizes first, so nothing is decoded, resolved or
+    // allocated for a call that fails.
+    private PreparedFile[] Prepare(long maxUploadBytes, bool resolverEnabled, out long base64Total)
+    {
+        var prepared = new PreparedFile[_files.Count];
         long total = 0;
         for (var i = 0; i < _files.Count; i++)
         {
             var (name, file) = (_files[i].Key, _files[i].Value);
-            var (base64, dataUrlType) = SplitDataUrl(name, file.ContentBase64 ?? string.Empty);
+            var entry = prepared[i] = new PreparedFile(name, file);
+            var hasUri = !string.IsNullOrWhiteSpace(file.ResourceUri);
+            if (hasUri && !string.IsNullOrEmpty(file.ContentBase64))
+                throw new McpException(
+                    $"The file '{name}' has both contentBase64 and resourceUri. Send exactly one of them.");
+            if (hasUri)
+            {
+                if (!resolverEnabled)
+                    throw new McpException(
+                        $"The file '{name}' names a resourceUri, but this server does not accept resource URIs " +
+                        "(McpEndpointsOptions.FileResolver is not set). Send the file's bytes base64-encoded in contentBase64.");
+                if (!Uri.TryCreate(file.ResourceUri!.Trim(), UriKind.Absolute, out var uri))
+                    throw new McpException($"The resourceUri of file '{name}' is not an absolute URI.");
+                entry.ResourceUri = uri;
+                continue;
+            }
+            if (file.ContentBase64 is null)
+                throw new McpException(
+                    $"The file '{name}' has no content. Send the file's bytes base64-encoded in contentBase64" +
+                    (resolverEnabled ? " or name it with resourceUri." : "."));
+
+            var (base64, dataUrlType) = SplitDataUrl(name, file.ContentBase64);
             var length = DecodedLength(name, base64);
             total += length;
-            if (total > maxUploadBytes)
-                throw new McpException(
-                    $"The uploaded files are larger than the {maxUploadBytes} bytes this server accepts in one call " +
-                    "(McpEndpointsOptions.MaxUploadBytes). Send a smaller file.");
-            prepared[i] = (name, SafeFileName(file.FileName), ContentTypeOf(name, file.ContentType, dataUrlType), base64, length);
+            if (total > maxUploadBytes) throw TooLarge(maxUploadBytes);
+            entry.Base64 = base64;
+            entry.Length = length;
+            entry.FileName = SafeFileName(file.FileName);
+            entry.ContentType = ContentTypeOf(name, file.ContentType, dataUrlType);
         }
+        base64Total = total;
+        return prepared;
+    }
 
+    private MultipartFormDataContent Build(PreparedFile[] prepared)
+    {
         var content = new MultipartFormDataContent();
         try
         {
@@ -123,10 +241,14 @@ public sealed class McpFormBody
 
             foreach (var file in prepared)
             {
-                var bytes = new byte[file.Length];
-                if (!Convert.TryFromBase64String(file.Base64, bytes, out var written) || written != file.Length)
-                    throw InvalidBase64(file.Name);
-                var part = new ByteArrayContent(bytes);
+                var bytes = file.Bytes;
+                if (bytes is null)
+                {
+                    bytes = new byte[file.Length];
+                    if (!Convert.TryFromBase64String(file.Base64!, bytes, out var written) || written != file.Length)
+                        throw InvalidBase64(file.Name);
+                }
+                var part = new ByteArrayContent(bytes, 0, file.Length);
                 part.Headers.ContentType = MediaTypeHeaderValue.Parse(file.ContentType);
                 content.Add(part, file.Name, file.FileName);
             }
@@ -138,6 +260,70 @@ public sealed class McpFormBody
             throw;
         }
     }
+
+    // Calls the resolver and reads its content, at most one byte past what is left of the limit.
+    // Only the caller's cancellation propagates as such; a timeout, null, an exception or too much
+    // content become McpExceptions with a fixed message (an McpException from the resolver passes).
+    private static async Task<(byte[] Bytes, int Length, string? FileName, string? ContentType)> ResolveAsync(
+        McpFileResolver resolver, Uri uri, McpFileResolveContext context, long maxUploadBytes, TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var name = context.PartName;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (timeout != Timeout.InfiniteTimeSpan) cts.CancelAfter(timeout);
+        try
+        {
+            var file = await resolver(uri, context, cts.Token).ConfigureAwait(false)
+                ?? throw new McpException($"The resourceUri of file '{name}' was not found or is not allowed on this server.");
+            await using (file.ConfigureAwait(false))
+            {
+                var limit = Math.Min(context.MaxBytes, Array.MaxLength - 1L);
+                if (file.Length > context.MaxBytes) throw TooLarge(maxUploadBytes);
+
+                using var buffer = new MemoryStream(file.Length is { } known && known <= limit ? (int)known : 0);
+                var chunk = ArrayPool<byte>.Shared.Rent(81920);
+                try
+                {
+                    while (true)
+                    {
+                        var toRead = (int)Math.Min(chunk.Length, limit - buffer.Length + 1);
+                        var read = await file.Content.ReadAsync(chunk.AsMemory(0, toRead), cts.Token).ConfigureAwait(false);
+                        if (read == 0) break;
+                        buffer.Write(chunk, 0, read);
+                        if (buffer.Length > limit) throw TooLarge(maxUploadBytes);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(chunk);
+                }
+                return (buffer.GetBuffer(), (int)buffer.Length, file.FileName, file.ContentType);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException ex) when (cts.IsCancellationRequested)
+        {
+            throw new McpException(
+                $"Reading the file '{name}' from its resourceUri took longer than {timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} seconds " +
+                "(McpEndpointsOptions.FileResolveTimeout).", ex);
+        }
+        catch (McpException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // The resolver's message can carry paths, hosts or credentials: the agent gets a fixed one.
+            throw new McpException($"The file '{name}' could not be read from its resourceUri.", ex);
+        }
+    }
+
+    private static McpException TooLarge(long maxUploadBytes) =>
+        new($"The uploaded files are larger than the {maxUploadBytes} bytes this server accepts in one call " +
+            "(McpEndpointsOptions.MaxUploadBytes). Send a smaller file.");
 
     // "data:<type>;base64,<data>" -> (<data>, <type>); anything else is taken as plain base64.
     private static (string Base64, string? MediaType) SplitDataUrl(string name, string value)

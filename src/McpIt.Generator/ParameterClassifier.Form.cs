@@ -16,6 +16,8 @@ namespace McpIt.Generator;
 //   - [FromForm] complex model                    -> a generated class mirroring the model, with
 //     file members as McpFileArgument(/[]) and its other members as form fields, named as MVC
 //     binds them ("Name", "Parent.Child", or "prefix.Name" with [FromForm(Name = "prefix")]).
+//     Since #30 nested objects may hold files ("Attachment.File", via a nested mirror class) and
+//     collections of objects are sent with indexed names ("Items[0].Name", "Items[0].File").
 // Types are recognized by full name, so the generator needs no ASP.NET Core reference.
 // ---------------------------------------------------------------------------
 public static partial class ParameterClassifier
@@ -104,23 +106,53 @@ public static partial class ParameterClassifier
         var rootOp = required ? "." : "?.";
         var keyPrefix = hasExplicitName ? explicitName + "." : string.Empty;
 
-        var properties = new List<FormModelProperty>();
+        var classes = new List<FormMirrorClass>();
         var parts = new List<FormPart>();
-        foreach (var (prop, attributes) in BindableProperties(p.Type, asParameters: false))
+        var properties = MirrorMembers(p.Type, rootOp, keyPrefix, depth: 0,
+            new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), className, parts, classes);
+
+        return new ParameterModel(p.Name, modelType, ParameterSource.Form, description,
+            RequiredOnly(constraints), modelDefault,
+            FormParts: new EquatableArray<FormPart>(parts.ToArray()),
+            FormModelClass: className,
+            FormModelProperties: new EquatableArray<FormModelProperty>(properties.ToArray()),
+            FormNestedClasses: classes.Count == 0 ? default : new EquatableArray<FormMirrorClass>(classes.ToArray()));
+    }
+
+    // The members of a generated mirror class for a [FromForm] object at nesting depth `depth`
+    // (0 = the argument), and the parts they are sent as. `accessOp` is the member-access operator
+    // from the object ("." or "?."), `keyPrefix` the part-name prefix ("", "Parent.", ".").
+    //   - IFormFile / file collections  -> McpFileArgument(/[])         (file parts)
+    //   - simple values / collections   -> the same type, nullable      (fields)
+    //   - nested object without files   -> its own type                 ("Parent.Child" fields)
+    //   - nested object with files      -> a nested mirror class        ("Parent.File" file parts, #30)
+    //   - collection of objects         -> its own type, or an array of
+    //                                      item mirrors when it has files ("Items[0].Name", #30)
+    // Objects and collection items count as one nesting level each, up to MaxFlattenDepth.
+    private static List<FormModelProperty> MirrorMembers(ITypeSymbol type, string accessOp, string keyPrefix, int depth,
+        HashSet<ITypeSymbol> visiting, string className, List<FormPart> parts, List<FormMirrorClass> classes)
+    {
+        type = UnwrapNullable(type);
+        var properties = new List<FormModelProperty>();
+        if (!visiting.Add(type)) return properties;
+
+        foreach (var (prop, attributes) in BindableProperties(type, asParameters: false))
         {
             if (attributes.Any(a => NonFormMemberAttributes.Contains(AttributeName(a)))) continue;
 
             var memberKey = keyPrefix + FormMemberName(prop, attributes);
-            var access = rootOp + Identifier(prop.Name);
+            var access = accessOp + Identifier(prop.Name);
             var memberRequired = attributes.Any(a => AttributeName(a) is RequiredAttributeFqn or BindRequiredAttributeFqn)
                 || (prop.Type.IsReferenceType && prop.NullableAnnotation == NullableAnnotation.NotAnnotated);
             var memberDescription = PropertyDescription(prop);
             var memberConstraints = ExtractConstraints(prop);
+            var nested = depth + 1 < MaxFlattenDepth;
+            var nullable = memberRequired ? string.Empty : "?";
 
             string memberType;
             if (FileKind(prop.Type) is { } memberKind)
             {
-                memberType = FileArgumentTypeFor(memberKind) + (memberRequired ? string.Empty : "?");
+                memberType = FileArgumentTypeFor(memberKind) + nullable;
                 memberConstraints = RequiredOnly(memberConstraints);
                 parts.Add(new FormPart(memberKind, memberKey, access));
             }
@@ -129,13 +161,43 @@ public static partial class ParameterClassifier
                 memberType = MemberType(prop.Type, memberRequired);
                 parts.Add(new FormPart(FormPartKind.Field, memberKey, access));
             }
-            else if (IsNestedFormModel(prop.Type))
+            else if (nested && IsFormObject(prop.Type))
             {
-                // A nested object keeps its own type in the schema and is sent as "Parent.Child"
-                // fields. Nested objects holding files, and collections of objects, are not supported.
-                memberType = MemberType(prop.Type, memberRequired);
-                FlattenForm(prop.Type, access + "?.", memberKey + ".", depth: 1,
-                    new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default) { UnwrapNullable(p.Type) }, parts);
+                if (HasFiles(prop.Type, visiting))
+                {
+                    // A nested object holding files gets its own mirror class (#30).
+                    var nestedClass = className + PascalCase(prop.Name);
+                    var nestedProps = MirrorMembers(prop.Type, access + "?.", memberKey + ".", depth + 1, visiting,
+                        nestedClass, parts, classes);
+                    classes.Add(new FormMirrorClass(nestedClass, new EquatableArray<FormModelProperty>(nestedProps.ToArray())));
+                    memberType = nestedClass + nullable;
+                    memberConstraints = RequiredOnly(memberConstraints);
+                }
+                else
+                {
+                    // Without files it keeps its own type in the schema and is sent as "Parent.Child" fields.
+                    memberType = MemberType(prop.Type, memberRequired);
+                    FlattenForm(prop.Type, access + "?.", memberKey + ".", depth + 1, visiting, parts);
+                }
+            }
+            else if (nested && FormCollectionItem(prop.Type) is { } item)
+            {
+                var itemParts = new List<FormPart>();
+                if (HasFiles(item, visiting))
+                {
+                    var itemClass = className + PascalCase(prop.Name) + "Item";
+                    var itemProps = MirrorMembers(item, ".", ".", depth + 1, visiting, itemClass, itemParts, classes);
+                    classes.Add(new FormMirrorClass(itemClass, new EquatableArray<FormModelProperty>(itemProps.ToArray())));
+                    memberType = itemClass + "[]" + nullable;
+                    memberConstraints = RequiredOnly(memberConstraints);
+                }
+                else
+                {
+                    memberType = MemberType(prop.Type, memberRequired);
+                    FlattenForm(item, ".", ".", depth + 1, visiting, itemParts);
+                }
+                parts.Add(new FormPart(FormPartKind.Items, memberKey, access,
+                    new EquatableArray<FormPart>(itemParts.ToArray())));
             }
             else
             {
@@ -146,14 +208,12 @@ public static partial class ParameterClassifier
                 memberConstraints, memberRequired));
         }
 
-        return new ParameterModel(p.Name, modelType, ParameterSource.Form, description,
-            RequiredOnly(constraints), modelDefault,
-            FormParts: new EquatableArray<FormPart>(parts.ToArray()),
-            FormModelClass: className,
-            FormModelProperties: new EquatableArray<FormModelProperty>(properties.ToArray()));
+        visiting.Remove(type);
+        return properties;
     }
 
-    // Simple members of a nested [FromForm] object, as "Parent.Child" fields (MVC's naming).
+    // Members of a nested [FromForm] object kept with its own type (no files), as MVC names them:
+    // "Parent.Child" fields, and "Parent.Items[0].Name" for collections of objects (#30).
     private static void FlattenForm(ITypeSymbol type, string accessPrefix, string keyPrefix, int depth,
         HashSet<ITypeSymbol> visiting, List<FormPart> parts)
     {
@@ -167,36 +227,71 @@ public static partial class ParameterClassifier
             var access = accessPrefix + Identifier(prop.Name);
 
             if (IsSimpleScalar(prop.Type) || IsSimpleCollection(prop.Type))
+            {
                 parts.Add(new FormPart(FormPartKind.Field, key, access));
-            else if (depth + 1 < MaxFlattenDepth && IsNestedFormModel(prop.Type))
+            }
+            else if (depth + 1 < MaxFlattenDepth && IsFormObject(prop.Type))
+            {
                 FlattenForm(prop.Type, access + "?.", key + ".", depth + 1, visiting, parts);
+            }
+            else if (depth + 1 < MaxFlattenDepth && FormCollectionItem(prop.Type) is { } item)
+            {
+                var itemParts = new List<FormPart>();
+                FlattenForm(item, ".", ".", depth + 1, visiting, itemParts);
+                parts.Add(new FormPart(FormPartKind.Items, key, access, new EquatableArray<FormPart>(itemParts.ToArray())));
+            }
         }
 
         visiting.Remove(type);
     }
 
-    // A class (not a collection, not an interface) without file members: kept in the schema with its
-    // own type and sent as nested fields.
-    private static bool IsNestedFormModel(ITypeSymbol type)
+    // A class (not a collection, not an interface) bound member by member.
+    private static bool IsFormObject(ITypeSymbol type)
     {
         type = UnwrapNullable(type);
         if (type.TypeKind != TypeKind.Class || !IsComplex(type)) return false;
-        if (type.AllInterfaces.Any(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_IEnumerable
-            || i.SpecialType == SpecialType.System_Collections_IEnumerable)) return false;
-        return !ContainsFile(type, depth: 0, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+        return !type.AllInterfaces.Any(i => i.SpecialType == SpecialType.System_Collections_IEnumerable);
     }
+
+    // The item type of T[], List<T>, IEnumerable<T>, ... when T is a form object (#30); null otherwise.
+    private static ITypeSymbol? FormCollectionItem(ITypeSymbol type)
+    {
+        type = UnwrapNullable(type);
+        if (type.SpecialType == SpecialType.System_String) return null;
+        ITypeSymbol? element = null;
+        if (type is IArrayTypeSymbol { Rank: 1 } array)
+        {
+            element = array.ElementType;
+        }
+        else if (type is INamedTypeSymbol named)
+        {
+            var enumerable = named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                ? named
+                : named.AllInterfaces.FirstOrDefault(i =>
+                    i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T);
+            element = enumerable?.TypeArguments[0];
+        }
+        return element is not null && FileKind(element) is null && IsFormObject(element) ? element : null;
+    }
+
+    // Whether a form object has file members (up to MaxFlattenDepth levels down). Such an object is
+    // mirrored, so no IFormFile reaches the schema even past the levels that are sent.
+    private static bool HasFiles(ITypeSymbol type, HashSet<ITypeSymbol> visiting) =>
+        ContainsFile(type, depth: 0, new HashSet<ITypeSymbol>(visiting, SymbolEqualityComparer.Default));
 
     private static bool ContainsFile(ITypeSymbol type, int depth, HashSet<ITypeSymbol> visiting)
     {
+        type = UnwrapNullable(type);
         if (depth >= MaxFlattenDepth || !visiting.Add(type)) return false;
         foreach (var (prop, _) in BindableProperties(type, asParameters: false))
         {
             if (FileKind(prop.Type) is not null) return true;
-            if (prop.Type.TypeKind == TypeKind.Class && IsComplex(prop.Type) && ContainsFile(prop.Type, depth + 1, visiting))
-                return true;
+            var inner = IsFormObject(prop.Type) ? prop.Type : FormCollectionItem(prop.Type);
+            if (inner is not null && ContainsFile(inner, depth + 1, visiting)) return true;
         }
         return false;
     }
+
 
     // The mirror property's type: required members keep the model's type; optional ones become
     // nullable, so an argument the agent leaves out is not sent and the model keeps its default.

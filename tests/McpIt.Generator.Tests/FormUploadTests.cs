@@ -46,11 +46,14 @@ public class FormUploadTests
 
     private static void AssertFileSchema(JsonElement file)
     {
-        Assert.Equal(["fileName", "contentType", "contentBase64"], PropertyNames(file));
-        var required = file.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ToArray();
-        Assert.Contains("fileName", required);
-        Assert.Contains("contentBase64", required);
-        Assert.DoesNotContain("contentType", required);
+        // (#30) contentBase64 and resourceUri are both optional in the schema; exactly one of them is
+        // checked at call time, and the descriptions say so.
+        Assert.Equal(["fileName", "contentType", "contentBase64", "resourceUri"], PropertyNames(file));
+        var required = file.GetProperty("required").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        Assert.Equal(["fileName"], required);
+        var properties = file.GetProperty("properties");
+        Assert.Contains("resourceUri", properties.GetProperty("contentBase64").GetProperty("description").GetString());
+        Assert.Contains("instead of contentBase64", properties.GetProperty("resourceUri").GetProperty("description").GetString());
     }
 
     [Fact]
@@ -246,6 +249,195 @@ public class FormUploadTests
              "claim.Address.City=Tbilisi", "claim.Address.Zip=1000"],
             form.Fields.Select(f => f.Key + "=" + f.Value).ToArray());
         Assert.Equal(["claim.photo", "claim.Attachments", "claim.Attachments"], form.Files.Select(f => f.Key).ToArray());
+    }
+
+    // ------------------------------------------------------------------ #30 nested files, collections
+
+    private static string[] Fields(McpFormBody form) => form.Fields.Select(f => f.Key + "=" + f.Value).ToArray();
+
+    [Fact]
+    public void File_in_a_nested_object_gets_a_nested_mirror_class_and_a_dotted_part_name()
+    {
+        var runner = GeneratedToolRunner.Compile(Controller("""
+            /// <summary>Files a claim.</summary>
+            [HttpPost("api/claims")]
+            [McpTool(AllowDestructive = true)]
+            public IActionResult Upload([FromForm] ClaimRequest request) => Ok();
+            """, """
+            public class Geo { public double Lat { get; set; } }
+            public class Scan { public IFormFile? Page { get; set; } }
+            public class Attachment
+            {
+                /// <summary>What the file shows.</summary>
+                public string? Caption { get; set; }
+                public IFormFile? File { get; set; }
+                public List<IFormFile>? Extra { get; set; }
+                public Geo? Geo { get; set; }
+                public Scan? Scan { get; set; }
+            }
+            public class ClaimRequest
+            {
+                public string? Title { get; set; }
+                public Attachment? Attachment { get; set; }
+            }
+            """));
+
+        var request = runner.Schema(Tool).GetProperty("properties").GetProperty("request");
+        Assert.Equal(["title", "attachment"], PropertyNames(request));
+        var attachment = request.GetProperty("properties").GetProperty("attachment");
+        Assert.Equal(["caption", "file", "extra", "geo", "scan"], PropertyNames(attachment));
+        Assert.Equal("What the file shows.",
+            attachment.GetProperty("properties").GetProperty("caption").GetProperty("description").GetString());
+        AssertFileSchema(attachment.GetProperty("properties").GetProperty("file"));
+        AssertFileSchema(attachment.GetProperty("properties").GetProperty("scan").GetProperty("properties").GetProperty("page"));
+        Assert.DoesNotContain("contentDisposition", runner.Schema(Tool).GetRawText());
+
+        var file = File("photo.jpg", contentType: "image/jpeg");
+        var page = File("page1.png");
+        var model = runner.Create(Tool + "+RequestForm", new()
+        {
+            ["Title"] = "Dent",
+            ["Attachment"] = runner.Create(Tool + "+RequestFormAttachment", new()
+            {
+                ["Caption"] = "front", ["File"] = file, ["Extra"] = new[] { File("x.txt"), File("y.txt") },
+                ["Geo"] = runner.Create("Demo.Geo", new() { ["Lat"] = 41.7 }),
+                ["Scan"] = runner.Create(Tool + "+RequestFormAttachmentScan", new() { ["Page"] = page }),
+            }),
+        });
+        var form = Form(runner.Call(Tool, new() { ["request"] = model }));
+        Assert.Equal(["Title=Dent", "Attachment.Caption=front", "Attachment.Geo.Lat=41.7"], Fields(form));
+        Assert.Equal(["Attachment.File", "Attachment.Extra", "Attachment.Extra", "Attachment.Scan.Page"],
+            form.Files.Select(f => f.Key).ToArray());
+        Assert.Same(file, form.Files[0].Value);
+        Assert.Same(page, form.Files[3].Value);
+
+        // A missing nested object sends nothing for it.
+        var bare = runner.Create(Tool + "+RequestForm", new() { ["Title"] = "Only" });
+        var bareForm = Form(runner.Call(Tool, new() { ["request"] = bare }));
+        Assert.Equal(["Title=Only"], Fields(bareForm));
+        Assert.Empty(bareForm.Files);
+    }
+
+    [Theory]
+    [InlineData("List<Line>?", true)]
+    [InlineData("Line[]?", false)]
+    public void Collection_of_objects_without_files_keeps_its_type_and_sends_indexed_names(string type, bool list)
+    {
+        var runner = GeneratedToolRunner.Compile(Controller($$"""
+            /// <summary>Places an order.</summary>
+            [HttpPost("api/orders")]
+            [McpTool(AllowDestructive = true)]
+            public IActionResult Upload([FromForm(Name = "order")] OrderRequest request) => Ok();
+            """, $$"""
+            public class Line
+            {
+                public string? Sku { get; set; }
+                public int Qty { get; set; }
+                public int[]? Codes { get; set; }
+            }
+            public class OrderRequest
+            {
+                public string? Note { get; set; }
+                public {{type}} Lines { get; set; }
+            }
+            """));
+
+        var lines = runner.Schema(Tool).GetProperty("properties").GetProperty("request")
+            .GetProperty("properties").GetProperty("lines");
+        Assert.Contains("array", lines.GetProperty("type").GetRawText());
+        Assert.Equal(["sku", "qty", "codes"], PropertyNames(lines.GetProperty("items")));
+        Assert.DoesNotContain("RequestFormLinesItem", runner.Result.AllGeneratedSource);
+
+        var items = runner.Collection("Demo.Line", list,
+            runner.Create("Demo.Line", new() { ["Sku"] = "A-1", ["Qty"] = 2, ["Codes"] = new[] { 7, 8 } }),
+            runner.Create("Demo.Line", new() { ["Sku"] = "B-2", ["Qty"] = 1 }));
+        var model = runner.Create(Tool + "+RequestForm", new() { ["Note"] = "n", ["Lines"] = items });
+        var form = Form(runner.Call(Tool, new() { ["request"] = model }));
+        Assert.Equal(
+            ["order.Note=n", "order.Lines[0].Sku=A-1", "order.Lines[0].Qty=2", "order.Lines[0].Codes=7",
+             "order.Lines[0].Codes=8", "order.Lines[1].Sku=B-2", "order.Lines[1].Qty=1"],
+            Fields(form));
+        Assert.Empty(form.Files);
+    }
+
+    [Fact]
+    public void Collection_of_objects_with_files_becomes_an_array_of_item_mirrors()
+    {
+        var runner = GeneratedToolRunner.Compile(Controller("""
+            /// <summary>Uploads a batch.</summary>
+            [HttpPost("api/batches")]
+            [McpTool(AllowDestructive = true)]
+            public IActionResult Upload([FromForm] BatchRequest request) => Ok();
+            """, """
+            public class Tag { public string? Name { get; set; } }
+            public class Item
+            {
+                [Required] public string Name { get; set; } = "";
+                public IFormFile? File { get; set; }
+                public List<Tag>? Tags { get; set; }
+            }
+            public class BatchRequest
+            {
+                public int Batch { get; set; }
+                public List<Item> Items { get; set; } = new();
+            }
+            """));
+
+        var request = runner.Schema(Tool).GetProperty("properties").GetProperty("request");
+        Assert.Equal(["items"], request.GetProperty("required").EnumerateArray().Select(e => e.GetString()!).ToArray());
+        var items = request.GetProperty("properties").GetProperty("items");
+        Assert.Contains("array", items.GetProperty("type").GetRawText());
+        var item = items.GetProperty("items");
+        Assert.Equal(["name", "file", "tags"], PropertyNames(item));
+        Assert.Equal(["name"], item.GetProperty("required").EnumerateArray().Select(e => e.GetString()!).ToArray());
+        AssertFileSchema(item.GetProperty("properties").GetProperty("file"));
+
+        var a = File("a.pdf");
+        var c = File("c.pdf");
+        var model = runner.Create(Tool + "+RequestForm", new()
+        {
+            ["Batch"] = (int?)3,
+            ["Items"] = runner.Collection(Tool + "+RequestFormItemsItem", list: false,
+                runner.Create(Tool + "+RequestFormItemsItem", new()
+                {
+                    ["Name"] = "first", ["File"] = a,
+                    ["Tags"] = runner.Collection("Demo.Tag", list: true,
+                        runner.Create("Demo.Tag", new() { ["Name"] = "x" }), runner.Create("Demo.Tag", new() { ["Name"] = "y" })),
+                }),
+                runner.Create(Tool + "+RequestFormItemsItem", new() { ["Name"] = "second" }),
+                runner.Create(Tool + "+RequestFormItemsItem", new() { ["Name"] = "third", ["File"] = c })),
+        });
+        var form = Form(runner.Call(Tool, new() { ["request"] = model }));
+        Assert.Equal(
+            ["Batch=3", "Items[0].Name=first", "Items[0].Tags[0].Name=x", "Items[0].Tags[1].Name=y",
+             "Items[1].Name=second", "Items[2].Name=third"],
+            Fields(form));
+        Assert.Equal(["Items[0].File", "Items[2].File"], form.Files.Select(f => f.Key).ToArray());
+        Assert.Same(a, form.Files[0].Value);
+        Assert.Same(c, form.Files[1].Value);
+    }
+
+    [Fact]
+    public void Nesting_stops_at_three_levels()
+    {
+        var runner = GeneratedToolRunner.Compile(Controller("""
+            /// <summary>Uploads.</summary>
+            [HttpPost("api/deep")]
+            [McpTool(AllowDestructive = true)]
+            public IActionResult Upload([FromForm] Level0 request) => Ok();
+            """, """
+            public class Level3 { public IFormFile? File { get; set; } public string? Name { get; set; } }
+            public class Level2 { public IFormFile? File { get; set; } public Level3? Next { get; set; } public List<Level3>? Many { get; set; } }
+            public class Level1 { public Level2? Next { get; set; } }
+            public class Level0 { public Level1? Next { get; set; } }
+            """));
+
+        var source = runner.Result.AllGeneratedSource;
+        Assert.Contains("AddFile(\"Next.Next.File\"", source);
+        Assert.DoesNotContain("Next.Next.Next", source);
+        Assert.DoesNotContain("Many", source);
+        var schema = runner.Schema(Tool).GetRawText();
+        Assert.DoesNotContain("contentDisposition", schema);
     }
 
     [Fact]

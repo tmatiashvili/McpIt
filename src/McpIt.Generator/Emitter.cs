@@ -39,7 +39,7 @@ public static class Emitter
             {
                 [global::ModelContextProtocol.Server.McpServerTool(Name = "{{model.ToolName}}", Title = "{{title}}", ReadOnly = {{readOnly}}, Destructive = {{destructive}}, Idempotent = {{idempotent}}, OpenWorld = false)]
                 [global::System.ComponentModel.Description("{{description}}")]
-                {{methodBody}}
+                {{methodBody}}{{FormEmitter.ModelClasses(model)}}
             }
             """;
     }
@@ -134,35 +134,40 @@ public static class Emitter
         var decl = p.IsOptional
             ? $"{p.TypeFullyQualified} {p.Name} = {p.DefaultValue}"
             : $"{p.TypeFullyQualified} {p.Name}";
+        var annotations = Annotations(p.Description, p.Constraints);
+        return annotations.Length > 0 ? $"{annotations} {decl}" : decl;
+    }
 
-        if (string.IsNullOrEmpty(p.Constraints))
+    // The [constraint] and [Description] attributes for a parameter or a generated property
+    // ("" when there are none).
+    internal static string Annotations(string? description, string? constraintSpec)
+    {
+        if (string.IsNullOrEmpty(constraintSpec))
         {
             // No constraints: preserve exact pre-Phase-3 behaviour.
-            return string.IsNullOrWhiteSpace(p.Description)
-                ? decl
-                : $"[global::System.ComponentModel.Description(\"{Escape(p.Description!)}\")] {decl}";
+            return string.IsNullOrWhiteSpace(description)
+                ? string.Empty
+                : $"[global::System.ComponentModel.Description(\"{Escape(description!)}\")]";
         }
 
-        // p.Constraints is non-null and non-empty past this point.
-        var constraints = p.Constraints!;
+        // constraintSpec is non-null and non-empty past this point.
+        var constraints = constraintSpec!;
 
         // Build DataAnnotation attribute declarations from the constraint spec.
         var constraintAttrs = BuildConstraintAttributes(constraints);
 
         // Build the enriched description: base description + hint in parentheses.
         var hint = BuildConstraintHint(constraints);
-        var enrichedDesc = ComposeDescription(p.Description, hint);
+        var enrichedDesc = ComposeDescription(description, hint);
 
         var descAttr = string.IsNullOrWhiteSpace(enrichedDesc)
             ? string.Empty
             : $"[global::System.ComponentModel.Description(\"{Escape(enrichedDesc)}\")]";
 
         // Order: constraint attributes first, then [Description], then the declaration.
-        var prefix = constraintAttrs.Length > 0 && descAttr.Length > 0
+        return constraintAttrs.Length > 0 && descAttr.Length > 0
             ? constraintAttrs + " " + descAttr
             : constraintAttrs + descAttr;
-
-        return prefix.Length > 0 ? $"{prefix} {decl}" : decl;
     }
 
     // Compose the description from the base text and a parenthesised hint.
@@ -415,7 +420,7 @@ public static class Emitter
         return "((object?)" + param.Value + " is null ? " + fallback + " : " + escaped + ")";
     }
 
-    private static string Literal(string s) =>
+    internal static string Literal(string s) =>
         Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(s, quote: true);
 
     private static string BuildQueryExpression(EndpointModel model)
@@ -468,6 +473,7 @@ public static class Emitter
     // The cast to (object?) makes the compiler resolve the correct InvokeAsync overload.
     private static string BuildBodyObjectExpression(EndpointModel model)
     {
+        if (FormEmitter.BodyExpression(model) is { } form) return form;
         var bodyParam = model.Parameters.FirstOrDefault(p => p.Source == ParameterSource.Body);
         if (bodyParam is null) return "(object?)null";
         return $"(object?){bodyParam.Name}";
@@ -478,6 +484,7 @@ public static class Emitter
     // (e.g. global::My.OrderRequest? -> typeof(global::My.OrderRequest)).
     private static string BuildBodyTypeExpression(EndpointModel model)
     {
+        if (FormEmitter.HasForm(model)) return "typeof(global::McpIt.McpFormBody)";
         var bodyParam = model.Parameters.FirstOrDefault(p => p.Source == ParameterSource.Body);
         if (bodyParam is null) return "(global::System.Type?)null";
         // Strip trailing nullable annotation so typeof() receives a non-nullable type name.

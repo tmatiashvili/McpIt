@@ -56,6 +56,10 @@ app.UseForwardedHeaders();                                 // before rate limiti
   code; it is an `McpException`, so the agent still gets the `ErrorDetail` text.
 - Images, audio and files come back as MCP image/audio/resource content up to `MaxBinaryBytes`
   (1 MiB); `MaxBinaryBytes = 0` returns a one-line description instead.
+- Uploads: `options.MaxUploadBytes` (default 10 MiB) caps the decoded files of one call, checked
+  before decoding. File names lose directory parts and control characters, but the endpoint must
+  still treat `IFormFile.FileName` as untrusted. Minimal-API form handlers need
+  `.DisableAntiforgery()` (the loopback call has no antiforgery token).
 - Slow endpoints: `options.Timeout` (default 100 s). A timed-out write may still commit; make slow
   writes idempotent before letting agents retry them.
 

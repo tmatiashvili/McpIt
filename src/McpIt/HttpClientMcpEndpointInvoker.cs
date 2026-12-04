@@ -42,7 +42,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         string? jsonBody,
         CancellationToken cancellationToken = default)
     {
-        var response = await SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, alwaysText: true, cancellationToken)
+        var response = await SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(jsonBody), alwaysText: true, cancellationToken)
             .ConfigureAwait(false);
         ThrowIfConfigured(response);
         return response.Text ?? string.Empty;
@@ -58,11 +58,12 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         string? queryString,
         string? jsonBody,
         CancellationToken cancellationToken = default)
-        => SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, alwaysText: false, cancellationToken);
+        => SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(jsonBody), alwaysText: false, cancellationToken);
 
     /// <summary>
     /// Serializes <paramref name="body"/> like the object-body <c>InvokeAsync</c> overload, calls the
-    /// endpoint and returns its answer without interpreting it.
+    /// endpoint and returns its answer without interpreting it. A <see cref="McpFormBody"/> is sent as
+    /// <c>multipart/form-data</c> (see <see cref="McpFormBody.ToMultipartContent"/>) without reflection.
     /// </summary>
     [RequiresUnreferencedCode(
         "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
@@ -79,7 +80,9 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         object? body,
         Type? bodyType,
         CancellationToken cancellationToken = default)
-        => SendAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
+        => body is McpFormBody form
+            ? SendCoreAsync(httpMethod, relativePath, queryString, FormContent(form), alwaysText: false, cancellationToken)
+            : SendAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -87,7 +90,8 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     /// becomes an error result (<c>isError: true</c>) whose text follows
     /// <see cref="McpEndpointsOptions.ErrorDetail"/>, or throws <see cref="McpEndpointInvocationException"/>
     /// when <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> is on. See
-    /// <see cref="McpToolResults.Create"/>.
+    /// <see cref="McpToolResults.Create"/>. A <see cref="McpFormBody"/> body (file uploads and
+    /// <c>[FromForm]</c> arguments) is sent as <c>multipart/form-data</c>.
     /// </remarks>
     [RequiresUnreferencedCode(
         "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
@@ -145,7 +149,26 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         object? body,
         Type? bodyType,
         CancellationToken cancellationToken = default)
-        => InvokeAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
+        => body is McpFormBody form
+            ? InvokeFormAsync(httpMethod, relativePath, queryString, form, cancellationToken)
+            : InvokeAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
+
+    private async Task<string> InvokeFormAsync(
+        string httpMethod, string relativePath, string? queryString, McpFormBody form, CancellationToken cancellationToken)
+    {
+        var response = await SendCoreAsync(httpMethod, relativePath, queryString, FormContent(form), alwaysText: true, cancellationToken)
+            .ConfigureAwait(false);
+        ThrowIfConfigured(response);
+        return response.Text ?? string.Empty;
+    }
+
+    private static Func<HttpContent?> JsonContent(string? jsonBody) =>
+        () => jsonBody is null ? null : new StringContent(jsonBody, Encoding.UTF8, "application/json");
+
+    // Built when the request is created: invalid base64 or an oversized upload throws McpException
+    // (a tool error with the reason) before anything is sent.
+    private Func<HttpContent?> FormContent(McpFormBody form) =>
+        () => form.ToMultipartContent(_options.MaxUploadBytes);
 
     [RequiresUnreferencedCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
     [RequiresDynamicCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
@@ -336,7 +359,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         string httpMethod,
         string relativePath,
         string? queryString,
-        string? jsonBody,
+        Func<HttpContent?> createContent,
         bool alwaysText,
         CancellationToken cancellationToken)
     {
@@ -359,8 +382,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         }
 
         using var request = new HttpRequestMessage(new HttpMethod(httpMethod), url);
-        if (jsonBody is not null)
-            request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+        request.Content = createContent();
 
         ForwardHeaders(request);
 

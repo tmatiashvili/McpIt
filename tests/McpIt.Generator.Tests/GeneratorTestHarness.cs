@@ -45,6 +45,10 @@ public static class GeneratorTestHarness
             typeof(McpIt.IMcpEndpointInvoker),
             // Required so generated scope-gated tools that reference IHttpContextAccessor compile.
             typeof(Microsoft.AspNetCore.Http.IHttpContextAccessor),
+            // File uploads (#23): IFormFile / IFormFileCollection and [FromForm].
+            typeof(Microsoft.AspNetCore.Http.IFormFile),
+            typeof(Microsoft.AspNetCore.Mvc.FromFormAttribute),
+            typeof(Microsoft.AspNetCore.Mvc.BindPropertyAttribute),
         };
 
         var extraRefs = extraTypes

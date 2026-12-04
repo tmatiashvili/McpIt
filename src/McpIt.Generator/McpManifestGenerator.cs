@@ -147,8 +147,9 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         foreach (var p in method.Parameters)
         {
             if (IsCancellationToken(p.Type)) continue;
-            paramEntries.Add(new ManifestParamEntry(p.Name, p.Type.ToDisplayString()));
-            if (ParameterClassifier.Classify(p, route).Source == ParameterSource.Body)
+            var classified = ParameterClassifier.Classify(p, route);
+            paramEntries.Add(new ManifestParamEntry(p.Name, ManifestType(p, classified)));
+            if (classified.Source is ParameterSource.Body or ParameterSource.Form)
                 hasBodyParameter = true;
         }
 
@@ -168,6 +169,19 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
             Route: route,
             Parameters: new EquatableArray<ManifestParamEntry>(paramEntries),
             UnstrippedToolName: unstrippedToolName);
+    }
+
+    // The type fingerprinted for a parameter. File arguments (#23) are McpFileArgument /
+    // McpFileArgument[] in the tool's schema, and a [FromForm] model is a generated mirror of the
+    // model, so both differ from the declared type; other parameters keep the declared type name
+    // (unchanged hashes for existing tools).
+    private static string ManifestType(IParameterSymbol p, ParameterModel classified)
+    {
+        if (ParameterClassifier.FileKind(p.Type) is { } kind)
+            return ParameterClassifier.FileArgumentTypeFor(kind).Replace("global::", string.Empty);
+        if (classified.FormModelClass is not null)
+            return "form:" + p.Type.ToDisplayString();
+        return p.Type.ToDisplayString();
     }
 
     // ---------------------------------------------------------------------------

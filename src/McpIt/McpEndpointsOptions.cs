@@ -141,6 +141,21 @@ public sealed class McpEndpointsOptions
     public int MaxBinaryBytes { get; set; } = 1024 * 1024;
 
     /// <summary>
+    /// Largest total size, in bytes, of the files an agent uploads in one tool call (the decoded
+    /// <see cref="McpFileArgument.ContentBase64"/> of all file arguments). Default 10 MiB
+    /// (<see cref="McpFormBody.DefaultMaxUploadBytes"/>).
+    /// <para>
+    /// The size is computed from the base64 length before anything is decoded; a larger call fails
+    /// with a tool error and no request reaches the endpoint. The endpoint's own limits
+    /// (<c>FormOptions.MultipartBodyLengthLimit</c>, Kestrel's <c>MaxRequestBodySize</c>,
+    /// <c>[RequestSizeLimit]</c>) still apply to the loopback request, and the MCP request that carries
+    /// the base64 text is limited by the MCP endpoint's own request size limit. Must be positive;
+    /// <c>AddMcpEndpoints</c> throws <see cref="ArgumentOutOfRangeException"/> otherwise.
+    /// </para>
+    /// </summary>
+    public long MaxUploadBytes { get; set; } = McpFormBody.DefaultMaxUploadBytes;
+
+    /// <summary>
     /// The JSON options loopback request bodies are serialized with. Set it to change property
     /// naming or converters, or to make the body path reflection-free with a source-generated
     /// context (typically

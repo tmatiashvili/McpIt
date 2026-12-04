@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis;
 
 namespace McpIt.Generator;
 
-public static class ParameterClassifier
+public static partial class ParameterClassifier
 {
     // Fully-qualified format WITHOUT special-type keywords (so int -> global::System.Int32),
     // but keeping nullable reference type annotations (so string? stays string?).
@@ -23,6 +23,10 @@ public static class ParameterClassifier
         var typeName = p.Type.ToDisplayString(TypeFormat);
         var constraints = ExtractConstraints(p);
         var description = GetDescriptionAttribute(p);
+
+        // File uploads and [FromForm] arguments are sent as multipart/form-data parts (#23).
+        if (TryClassifyForm(p, typeName, route, description, constraints) is { } form)
+            return form;
 
         // Complex [FromQuery] / [AsParameters] arguments are flattened into query pairs (#15).
         var asParameters = HasAttribute(p, AsParametersAttributeFqn);
@@ -342,7 +346,7 @@ public static class ParameterClassifier
     // [regex:PATTERN] is always LAST because patterns can themselves contain '|'.
     // ---------------------------------------------------------------------------
 
-    private static string? ExtractConstraints(IParameterSymbol p)
+    private static string? ExtractConstraints(ISymbol p)
     {
         var reqEntries = new List<string>();
         var rangeEntries = new List<string>();

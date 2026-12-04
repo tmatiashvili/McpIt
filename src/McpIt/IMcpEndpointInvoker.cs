@@ -38,6 +38,12 @@ public interface IMcpEndpointInvoker
     /// backed by a source-generated <c>JsonSerializerContext</c> to use the reflection-free code path
     /// in <see cref="HttpClientMcpEndpointInvoker"/>. Custom <see cref="IMcpEndpointInvoker"/>
     /// implementations that override this member and avoid reflection are exempt from the warning.
+    /// <para>
+    /// Generated tools for actions with file uploads or <c>[FromForm]</c> arguments pass a
+    /// <see cref="McpFormBody"/> with <paramref name="bodyType"/> <c>typeof(McpFormBody)</c>. The default
+    /// implementation cannot send it and throws <see cref="NotSupportedException"/>; a custom invoker
+    /// that supports such tools sends <see cref="McpFormBody.ToMultipartContent"/> itself.
+    /// </para>
     /// </remarks>
     [RequiresUnreferencedCode(
         "The default body-serialization path uses JsonSerializer.Serialize(object, Type) which is " +
@@ -55,6 +61,13 @@ public interface IMcpEndpointInvoker
         Type? bodyType,
         CancellationToken cancellationToken = default)
     {
+        // A form body cannot be sent through the JSON-string member; serializing it as JSON would
+        // send the endpoint something it never binds.
+        if (body is McpFormBody)
+            throw new NotSupportedException(
+                "This tool sends multipart/form-data (file uploads or [FromForm] arguments), which the " +
+                GetType().FullName + " invoker does not support. Override the object-body InvokeAsync or " +
+                "InvokeToolAsync and send McpFormBody.ToMultipartContent(...), or use HttpClientMcpEndpointInvoker.");
         string? jsonBody = (body is null || bodyType is null)
             ? null
             : JsonSerializer.Serialize(body, bodyType, McpItJson.WebDefaults);

@@ -32,6 +32,8 @@ public class ManifestGeneratorTests
             typeof(Microsoft.AspNetCore.Mvc.ApiControllerAttribute),
             typeof(Microsoft.AspNetCore.Mvc.FromBodyAttribute),
             typeof(IMcpEndpointInvoker),
+            typeof(Microsoft.AspNetCore.Http.IFormFile),
+            typeof(Microsoft.AspNetCore.Mvc.FromFormAttribute),
         };
 
         var extraRefs = extraTypes
@@ -811,5 +813,51 @@ public class ManifestGeneratorTests
             .Replace("PARAMS", "[FromBody] ImportRequest request")).AllGeneratedSource;
 
         Assert.Equal("1", ParameterCount(result));
+    }
+
+    // File arguments (#23) are McpFileArgument in tools/list, so the manifest fingerprints them as
+    // McpFileArgument: a tool taking IFormFile hashes like one declared with McpFileArgument.
+    private const string UploadTemplate = """
+        #nullable enable
+        using McpIt;
+        using Microsoft.AspNetCore.Http;
+        using Microsoft.AspNetCore.Mvc;
+
+        namespace Demo;
+
+        public class UploadRequest
+        {
+            public string? Title { get; set; }
+            public IFormFile? File { get; set; }
+        }
+
+        [Route("docs")]
+        public class DocsController : ControllerBase
+        {
+            /// <summary>Uploads a document.</summary>
+            [HttpPost("upload")]
+            [McpTool(Name = "upload")]
+            public string Upload(PARAMS) => "ok";
+        }
+        """;
+
+    [Theory]
+    [InlineData("IFormFile file", "McpFileArgument file")]
+    [InlineData("IFormFileCollection files", "McpFileArgument[] files")]
+    [InlineData("System.Collections.Generic.List<IFormFile> files", "McpFileArgument[] files")]
+    public void File_arguments_are_fingerprinted_as_McpFileArgument(string declared, string schemaEquivalent)
+    {
+        var actual = RunManifest(UploadTemplate.Replace("PARAMS", declared)).AllGeneratedSource;
+        var expected = RunManifest(UploadTemplate.Replace("PARAMS", schemaEquivalent)).AllGeneratedSource;
+        Assert.Equal(ExtractAggregateHash(expected), ExtractAggregateHash(actual));
+    }
+
+    [Fact]
+    public void FromForm_model_is_fingerprinted_differently_from_a_json_body_of_the_same_type()
+    {
+        var form = RunManifest(UploadTemplate.Replace("PARAMS", "[FromForm] UploadRequest request")).AllGeneratedSource;
+        var body = RunManifest(UploadTemplate.Replace("PARAMS", "[FromBody] UploadRequest request")).AllGeneratedSource;
+        Assert.Equal("1", ParameterCount(form));
+        Assert.NotEqual(ExtractAggregateHash(body), ExtractAggregateHash(form));
     }
 }

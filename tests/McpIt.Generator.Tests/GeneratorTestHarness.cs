@@ -45,6 +45,9 @@ public static class GeneratorTestHarness
             typeof(McpIt.IMcpEndpointInvoker),
             // Required so generated scope-gated tools that reference IHttpContextAccessor compile.
             typeof(Microsoft.AspNetCore.Http.IHttpContextAccessor),
+            // Minimal-API typed results (Ok<T>, Results<...>) and IResult, for #22 output schemas.
+            typeof(Microsoft.AspNetCore.Http.HttpResults.Ok<>),
+            typeof(Microsoft.AspNetCore.Http.IResult),
         };
 
         var extraRefs = extraTypes

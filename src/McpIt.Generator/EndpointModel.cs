@@ -70,7 +70,11 @@ public sealed record EndpointModel(
     string? UnstrippedTitle = null,
     // Name of the existing request-body parameter when [McpToolBody] was ignored because the
     // action already has one; drives the MCPGEN006 warning. Null otherwise.
-    string? ToolBodyConflict = null)
+    string? ToolBodyConflict = null,
+    // The endpoint's success type, listed as the tool's outputSchema with the JSON answer returned
+    // as structuredContent (issue #22). Null when the type is unknown or not an object/collection,
+    // when [McpToolOutput] shaping is on, or with [McpTool(StructuredOutput = false)].
+    OutputSchemaInfo? OutputSchema = null)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 

@@ -178,7 +178,11 @@ Serve the generated manifest with `app.MapMcpManifest(McpIt.Generated.McpItManif
 [McpToolOutput(Fields = new[] { "id", "customer.name", "lines[].sku" }, MaxItems = 20, MaxLength = 2000)]
 ```
 
-`Fields` projects the JSON response (top-level names, dot paths, `[]` array markers), `MaxItems` keeps the first N elements when the response root is a JSON array (nested arrays are not capped), `MaxLength` truncates the result. Malformed JSON passes through untouched.
+`Fields` projects the JSON response (top-level names, dot paths, `[]` array markers), `MaxItems` keeps the first N elements when the response root is a JSON array (nested arrays are not capped), `MaxLength` truncates the result. Malformed JSON passes through untouched. Shaping turns the tool's `outputSchema` and `structuredContent` off, because the shaped answer no longer matches the result type.
+
+### Do tools declare an output schema and return structured content?
+
+Yes, when McpIt can tell the endpoint's success type (unreleased): `Task<Order>`, `ActionResult<Order>`, `Ok<Order>` / `Results<Ok<Order>, NotFound>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult` / `IResult`. The tool lists `Order` as its `outputSchema`, and a 2xx JSON answer comes back as `structuredContent` plus the same JSON as text. A collection is wrapped as `{"result": [...]}`, since structured content must be an object. Strings, primitives, files, dictionaries and untyped `IActionResult` actions get no schema. Opt out with `[McpTool(StructuredOutput = false)]`. The manifest hash does not cover the output schema. See the README's [Output schema and structured content](../README.md#output-schema-and-structured-content).
 
 ### How do I measure how many tokens my tool definitions cost?
 

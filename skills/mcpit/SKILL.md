@@ -80,6 +80,9 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
      attributes: the agent sends `{ fileName, contentType, contentBase64 }` and the tool posts
      `multipart/form-data`. Raise `MaxUploadBytes` (default 10 MiB) only if the user needs larger
      files; minimal-API form handlers need `.DisableAntiforgery()`.
+   - For an endpoint that can take longer than the others (a slow supplier, a report export), set
+     `[McpTool(TimeoutSeconds = n)]` (1.8.0+). `McpEndpointsOptions.Timeout` (100 s by default)
+     still caps it, so raise that too for values above 100 s.
 
    Full attribute reference: [references/attributes.md](references/attributes.md).
 
@@ -133,6 +136,13 @@ When an API exposes more than a dozen or so tools, help the agent find the right
   `.WithToolSearch(McpItToolCatalog.Tools, o => { o.Mode = ToolSearchMode.SearchOnly; o.AlwaysListed.Add("getProfile"); o.EnableCallTool = true; })`.
   `tools/list` then shows only `search_tools`, `call_tool`, pinned and non-catalog tools; search
   results carry each tool's `inputSchema`, and every tool stays callable by name (1.7.0+).
+- Pin the few tools needed on every task on the endpoint itself with
+  `[McpTool(AlwaysListed = true)]` (also as a controller-class default) instead of
+  `o.AlwaysListed.Add(...)`, so the pin follows renames (1.8.0+).
+- With stateful sessions, `o.Mode = ToolSearchMode.Dynamic` also adds the tools a search found to
+  that session's `tools/list` and sends `notifications/tools/list_changed` (bounded by
+  `o.MaxDiscoveredTools`, default 20). Not for `WithHttpTransport(o => o.Stateless = true)`: startup
+  fails; use `SearchOnly` there (1.8.0+).
 - Serve discovery documents (`/llms.txt`, MCP Server Card, `/.well-known/ai-catalog.json`) with
   `app.MapMcpDiscovery(McpItToolCatalog.Tools, o => { o.ServerName = "com.example/orders"; ... })`.
 

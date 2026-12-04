@@ -148,7 +148,23 @@ public static class ModelBuilder
             UnstrippedToolName: unstrippedToolName,
             UnstrippedTitle: unstrippedTitle,
             ToolBodyConflict: bodyConflict,
-            OutputSchema: ResolveOutputSchema(method, mcpAttr, classMcpAttr, outputMaxLength, outputFields, outputMaxItems));
+            OutputSchema: ResolveOutputSchema(method, mcpAttr, classMcpAttr, outputMaxLength, outputFields, outputMaxItems),
+            TimeoutSeconds: ResolveTimeoutSeconds(mcpAttr, classMcpAttr),
+            AlwaysListed: ReadAlwaysListed(mcpAttr, classMcpAttr));
+    }
+
+    // [McpTool(AlwaysListed)] (#28): an explicit action value wins over the class default.
+    private static bool ReadAlwaysListed(AttributeData? actionAttr, AttributeData? classAttr)
+    {
+        static bool? Read(AttributeData? attr)
+        {
+            if (attr is null) return null;
+            foreach (var kv in attr.NamedArguments)
+                if (kv.Key == "AlwaysListed" && kv.Value.Value is bool b)
+                    return b;
+            return null;
+        }
+        return Read(actionAttr) ?? Read(classAttr) ?? false;
     }
 
     // The tool's outputSchema type (issue #22): off with [McpTool(StructuredOutput = false)] and when
@@ -189,6 +205,16 @@ public static class ModelBuilder
 
     private static string? NamedString(AttributeData? attr, string name) =>
         attr?.NamedArguments.FirstOrDefault(kv => kv.Key == name).Value.Value as string;
+
+    // [McpTool(TimeoutSeconds)] (#27): a positive action value wins, else a positive class value;
+    // zero or negative means unset. classAttr is null for minimal-API handlers.
+    private static int? ResolveTimeoutSeconds(AttributeData? actionAttr, AttributeData? classAttr) =>
+        PositiveOrNull(NamedInt(actionAttr, "TimeoutSeconds")) ?? PositiveOrNull(NamedInt(classAttr, "TimeoutSeconds"));
+
+    private static int NamedInt(AttributeData? attr, string name) =>
+        attr?.NamedArguments.FirstOrDefault(kv => kv.Key == name).Value.Value is int i ? i : 0;
+
+    private static int? PositiveOrNull(int value) => value > 0 ? value : null;
 
     // Trims, drops blanks and removes case-insensitive duplicates while keeping declaration order.
     private static string[] NormalizeKeywords(System.Collections.Generic.IEnumerable<string?> raw)
@@ -597,7 +623,9 @@ public static class ModelBuilder
             ToolBodyConflict: bodyConflict,
             OutputSchema: ReadAttrNullableBoolArg(mcpAttrSyntax, "StructuredOutput") == false
                 ? null
-                : ResolveLambdaOutputSchema(lambda, semanticModel, compilation, ct));
+                : ResolveLambdaOutputSchema(lambda, semanticModel, compilation, ct),
+            TimeoutSeconds: PositiveOrNull(ReadAttrIntArg(mcpAttrSyntax, "TimeoutSeconds", semanticModel, ct)),
+            AlwaysListed: ReadAttrNullableBoolArg(mcpAttrSyntax, "AlwaysListed") == true);
     }
 
     // The lambda's return type (issue #22): from its method symbol when Roslyn binds one, otherwise
@@ -925,7 +953,9 @@ public static class ModelBuilder
             UnstrippedToolName: unstrippedToolName,
             UnstrippedTitle: unstrippedTitle,
             ToolBodyConflict: bodyConflict,
-            OutputSchema: ResolveOutputSchema(handler, mcpAttr, classAttr: null, outputMaxLength, outputFields, outputMaxItems));
+            OutputSchema: ResolveOutputSchema(handler, mcpAttr, classAttr: null, outputMaxLength, outputFields, outputMaxItems),
+            TimeoutSeconds: ResolveTimeoutSeconds(mcpAttr, classAttr: null),
+            AlwaysListed: ReadAlwaysListed(mcpAttr, classAttr: null));
     }
 
     /// <summary>

@@ -154,6 +154,77 @@ public class McpToolSearchModeTests
             builder.WithToolSearch(Catalog, o => { o.EnableCallTool = true; o.CallToolName = " "; }));
     }
 
+    [Fact]
+    public void Descriptor_AlwaysListed_defaults_to_false()
+    {
+        Assert.False(new McpToolDescriptor("x").AlwaysListed);
+        Assert.True(new McpToolDescriptor("x") { AlwaysListed = true }.AlwaysListed);
+    }
+
+    // #28: [McpTool(AlwaysListed = true)] reaches WithToolSearch as McpToolDescriptor.AlwaysListed
+    // and pins the tool in addition to the names in McpToolSearchOptions.AlwaysListed.
+    [Fact]
+    public async Task Search_only_pins_descriptors_marked_AlwaysListed_and_option_names()
+    {
+        McpToolDescriptor[] catalog =
+        [
+            new("listOrders") { AlwaysListed = true },
+            new("getOrder"),
+            new("cancelOrder"),
+            new("refundInvoice"),
+        ];
+
+        var names = await ListedNames(catalog, o =>
+        {
+            o.Mode = ToolSearchMode.SearchOnly;
+            o.AlwaysListed.Add("getOrder");
+        });
+
+        Assert.Equal(["getOrder", "listOrders", "ping", "search_tools"], names);
+    }
+
+    [Fact]
+    public async Task List_all_mode_ignores_descriptor_AlwaysListed()
+    {
+        McpToolDescriptor[] catalog = [new("listOrders") { AlwaysListed = true }, new("getOrder")];
+
+        var names = await ListedNames(catalog, configure: null);
+
+        Assert.Equal(["getOrder", "listOrders", "ping", "search_tools"], names);
+    }
+
+    // Runs the tools/list request filters WithToolSearch installed over a result holding every
+    // registered tool (what the SDK's own handler returns), plus a hand-registered "ping".
+    internal static async Task<string[]> ListedNames(
+        IReadOnlyList<McpToolDescriptor> catalog, Action<McpToolSearchOptions>? configure,
+        Action<McpToolSearchSessions?>? seedSessions = null)
+    {
+        var services = new ServiceCollection();
+        foreach (var d in catalog)
+            services.AddSingleton<McpServerTool>(new FakeTool(d.Name, """{"type":"object"}"""));
+        services.AddSingleton<McpServerTool>(new FakeTool("ping", """{"type":"object"}"""));
+        services.AddMcpServer().WithToolSearch(catalog, configure);
+        await using var provider = services.BuildServiceProvider();
+        seedSessions?.Invoke(provider.GetServices<McpServerTool>().OfType<McpToolSearchTool>().Single().Sessions);
+
+        var options = provider.GetRequiredService<IOptions<McpServerOptions>>().Value;
+        McpRequestHandler<ListToolsRequestParams, ListToolsResult> handler = (_, _) =>
+        {
+            var all = new ListToolsResult();
+            foreach (var t in options.ToolCollection!)
+                all.Tools.Add(t.ProtocolTool);
+            return new ValueTask<ListToolsResult>(all);
+        };
+        for (var i = options.Filters.Request.ListToolsFilters.Count - 1; i >= 0; i--)
+            handler = options.Filters.Request.ListToolsFilters[i](handler);
+
+        await using var server = McpServer.Create(new StreamServerTransport(Stream.Null, Stream.Null), options, serviceProvider: provider);
+        var request = new RequestContext<ListToolsRequestParams>(
+            server, new JsonRpcRequest { Method = RequestMethods.ToolsList }, new ListToolsRequestParams());
+        var result = await handler(request, CancellationToken.None);
+        return result.Tools.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+    }
+
     internal sealed class FakeTool(string name, string schema) : McpServerTool
     {
         public override Tool ProtocolTool { get; } = new()

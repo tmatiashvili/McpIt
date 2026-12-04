@@ -3,6 +3,109 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [1.8.0] - 2026-12-04
+
+### Added
+
+- **Per-tool loopback timeout: `[McpTool(TimeoutSeconds = n)]`**
+  ([#27](https://github.com/tmatiashvili/McpIt/issues/27)). `McpEndpointsOptions.Timeout` applied
+  to every tool, so one slow endpoint forced a high limit on all of them. `TimeoutSeconds` limits
+  one tool's loopback call. It works on controller actions, minimal-API handlers and inline
+  lambdas, and on a controller class as the default for its actions (a positive action value
+  wins). `0` (the default) and negative values leave only `Timeout`. The generator passes the value
+  as the new `McpToolOutputShape.Timeout` (`TimeSpan?`, init-only), so `IMcpEndpointInvoker` keeps
+  its signature. `HttpClientMcpEndpointInvoker`, and the default `InvokeToolAsync` that custom
+  invokers inherit, apply it through a `CancellationTokenSource` linked to the MCP request's token.
+  When it elapses the agent gets a tool error that names the call and the tool's limit and warns
+  that the endpoint may still complete. Cancelling the MCP request still surfaces as a
+  cancellation. `Timeout` (the `HttpClient` timeout) stays the upper bound: set it to
+  `Timeout.InfiniteTimeSpan` or a larger value to let per-tool values above 100 s take effect.
+  When it cuts off a tool with a longer limit, its error now says so. `TimeoutSeconds` is not part
+  of the manifest hash.
+- **Upload files by resource URI through an app-provided resolver**
+  ([#30](https://github.com/tmatiashvili/McpIt/issues/30)). A large file no longer has to pass
+  through the model's context as base64: `McpFileArgument.ResourceUri` names it instead, and
+  `McpEndpointsOptions.FileResolver` (a `McpFileResolver` delegate:
+  `(Uri, McpFileResolveContext, CancellationToken) => ValueTask<McpResolvedFile?>`) reads it.
+  McpIt never fetches a URI itself: with no resolver (the default) a `resourceUri` is a tool error
+  saying resource URIs are not enabled, and the resolver is the allow-list that must refuse
+  anything it does not serve (SSRF). Exactly one of `contentBase64` and `resourceUri` must be
+  given; both are optional in the schema, since a schema generated from a .NET type cannot say
+  "one of", and a call with both or neither fails with a tool error. Resolved content counts
+  toward `MaxUploadBytes`, is read at most one byte past the limit (a declared `Length` over it
+  fails before reading) and goes into the multipart part without base64. Each file has
+  `McpEndpointsOptions.FileResolveTimeout` (default 30 s). A resolver exception becomes a fixed
+  "could not be read" tool error without its message; an `McpException` it throws passes through.
+  `McpFormBody.ToMultipartContentAsync(options, httpContext, ct)` builds the body with the
+  resolver; `HttpClientMcpEndpointInvoker` uses it. `McpFileArgument.ContentBase64` is now
+  `string?` (default `null`). There is no built-in resolver for the MCP server's own resources:
+  SDK 1.4.0 has no supported way to call its `resources/read` handlers from a tool.
+- **Files in nested objects of a `[FromForm]` model**
+  ([#30](https://github.com/tmatiashvili/McpIt/issues/30)). A nested object holding files
+  (`Request.Attachment.File`) gets a generated nested class with `McpFileArgument` members, and the
+  file is sent as the part `Attachment.File`, as MVC binds it. Such members were left out of the
+  tool before. Nested objects without files keep their own type; nesting stops at three levels.
+- **Collections of objects in a `[FromForm]` model**
+  ([#30](https://github.com/tmatiashvili/McpIt/issues/30)). `List<Item>`, `Item[]` and other
+  collections of a class are arrays of the item in the schema (of a generated item class when the
+  item holds files) and are sent with indexed names (`Items[0].Name`, `Items[0].File`) through the
+  new `McpFormBody.AddItems`, which skips null items without leaving a gap in the indexes. Checked
+  against real MVC model binding over Kestrel. The manifest fingerprint of a form model stays
+  `form:<type>`, so existing hashes do not change.
+- **Pin tools in search-only mode with `[McpTool(AlwaysListed = true)]`**
+  ([#28](https://github.com/tmatiashvili/McpIt/issues/28)). Pinning used to need a name list in
+  `McpToolSearchOptions.AlwaysListed`, away from the endpoints, which broke at startup when a tool
+  was renamed. The attribute works on actions, minimal-API handlers and inline lambdas, and on a
+  controller class as a default that an action's explicit value overrides. The generator writes it
+  into `McpItToolCatalog` as the new `McpToolDescriptor.AlwaysListed` (init property, default
+  `false`; emitted only when set), and `WithToolSearch` pins those tools in addition to
+  `o.AlwaysListed`. No effect in `ListAll` mode; not part of the manifest hash.
+- **Dynamic tool search mode: found tools join the session's `tools/list`**
+  ([#29](https://github.com/tmatiashvili/McpIt/issues/29)). In search-only mode a found tool
+  never appeared in `tools/list`, so clients that only call listed tools had to use `call_tool`
+  and lost the tool's own schema and annotations. `ToolSearchMode.Dynamic` starts with the
+  search-only list; each `search_tools` call adds the tools it found to that session's list and
+  sends the session `notifications/tools/list_changed`. The set is bounded per session by
+  `McpToolSearchOptions.MaxDiscoveredTools` (default 20, least recently found evicted) and kept in
+  memory by MCP session id for live sessions only: McpIt wraps
+  `HttpServerTransportOptions.RunSessionHandler` (calling the app's own handler) to register a
+  session when it starts and drop it when it ends, and searches never create entries, so a search
+  that finishes after its session ended leaves nothing behind. At most 10,000 sessions are tracked;
+  beyond that new sessions get the search-only list and live ones are kept. Other sessions are not
+  affected. The server advertises `tools.listChanged`. Stateless HTTP
+  (`HttpServerTransportOptions.Stateless = true`) is rejected at startup with an
+  `OptionsValidationException` that names the conflict. Only hidden catalog tools registered on the
+  server can join a list; `tools/call` and its filters are unchanged.
+
+### Fixed
+
+- **Top-level collection query parameters are sent as repeated keys, not as the type name**
+  ([#25](https://github.com/tmatiashvili/McpIt/issues/25)). A tool for
+  `ByIds([FromQuery] int[] ids)` called with `{"ids":[1,2]}` sent `?ids=System.Int32%5B%5D`, so
+  the endpoint bound nothing. Simple query parameters now go through
+  `QueryStringBuilder.Pair`, as members of a flattened `[FromQuery]` object already did:
+  collections (`T[]`, `List<T>`, `IEnumerable<T>` of a simple `T`) repeat the key per item
+  (`ids=1&ids=2`) and skip null items, an empty collection sends nothing, booleans are sent as
+  `true`/`false` instead of `True`/`False`, and `DateTime`/`DateTimeOffset` use the round-trip
+  `O` format instead of the current-culture `ToString`. Strings stay one value, and a `byte[]` is
+  now sent as one base64 value, which is what MVC's byte-array binder reads (also for `byte[]`
+  members of flattened objects, which were sent as one key per byte). The `[FromQuery(Name)]`
+  wire name and the "left out when null or at the declared default" rule (#16) are unchanged.
+  Which parameters are query parameters is unchanged: put `[FromQuery]` on a collection parameter
+  of an `[ApiController]` action, since without it ASP.NET Core expects the collection in the
+  request body.
+- **`benchmarks/aot-publish-smoke.sh` can pass again, and CI runs it**
+  ([#26](https://github.com/tmatiashvili/McpIt/issues/26)). The script passed
+  `-p:PublishAot=true` on the command line, a global property that also reached the netstandard2.0
+  projects `McpIt.AotCheck` references, so every run failed with `NETSDK1207` before anything was
+  compiled. `PublishAot` is now set in `McpIt.AotCheck.csproj`, only when the project is published,
+  so `dotnet build McpIt.slnx` is unchanged. The script also deletes the previous ILC output
+  before publishing (a failed ILC run left an object file that made the next run skip native
+  compilation and pass), still scans the output when the publish fails, matches McpIt-origin
+  diagnostics by source path, member and assembly name instead of any line containing "McpIt"
+  (every MSBuild line ends with the project path), and covers all `IL2xxx`/`IL3xxx` codes. A new
+  `aot-smoke` CI job runs it on ubuntu-latest; it does not gate the NuGet publish.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

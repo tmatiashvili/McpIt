@@ -55,8 +55,11 @@ internal static class CatalogEmitter
               .Append(", Priority = ").Append(m.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture))
               .Append(", Parameters = ").Append(StringArray(m.Parameters.Select(p => p.Name)))
               .Append(", ReadOnly = ").Append(m.ReadOnly ? "true" : "false")
-              .Append(", Destructive = ").Append(m.Destructive ? "true" : "false")
-              .Append(" },\n");
+              .Append(", Destructive = ").Append(m.Destructive ? "true" : "false");
+            // Emitted only when set, so catalogs that don't use it stay byte-for-byte the same.
+            if (m.AlwaysListed)
+                sb.Append(", AlwaysListed = true");
+            sb.Append(" },\n");
         }
 
         sb.Append("""

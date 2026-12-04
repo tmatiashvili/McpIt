@@ -164,7 +164,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 
 - **Output schema and structured content.** An action with a typed result (`Task<Order>`, `ActionResult<Order>`, `Ok<Order>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult`) lists `Order` as the tool's `outputSchema`, and its JSON answer comes back as `structuredContent` as well as text. Opt out with `[McpTool(StructuredOutput = false)]`. See [Output schema and structured content](#output-schema-and-structured-content).
 - **Declared request body with `[McpToolBody]`.** An action that reads `Request.Body` itself (no `[FromBody]` parameter) declares its body type so the tool still gets a typed `body` argument and sends it as JSON. See [Actions that read the request body themselves](#actions-that-read-the-request-body-themselves).
-- **File uploads.** Actions taking `IFormFile`, `IFormFileCollection` or a `[FromForm]` model get file arguments (`fileName`, `contentType`, `contentBase64`), and the tool posts `multipart/form-data` the way model binding reads it. See [File uploads and form posts](#file-uploads-and-form-posts).
+- **File uploads.** Actions taking `IFormFile`, `IFormFileCollection` or a `[FromForm]` model get file arguments (`fileName`, `contentType`, `contentBase64` or, with an app-provided resolver, `resourceUri`), and the tool posts `multipart/form-data` the way model binding reads it. See [File uploads and form posts](#file-uploads-and-form-posts).
 - **Per-tool auth scope gate.** `[McpTool(RequiredScope = "orders:write")]` makes the generated tool verify the caller's OAuth scope before the loopback call. A denied check returns a structured JSON error without invoking the endpoint. See [Per-tool auth scope gate](#per-tool-auth-scope-gate).
 - **Tool-manifest integrity hash.** At compile time, `McpManifestGenerator` emits `McpIt.Generated.McpItManifest` with `AggregateHash`, `Json`, and `ToolNames`. `app.MapMcpManifest(McpIt.Generated.McpItManifest.Json)` serves it at `GET /mcp/manifest`. Snapshot the hash in CI to detect drift in tool names, descriptions, verbs, routes and parameter types. See [Tool-manifest integrity hash](#tool-manifest-integrity-hash).
 - **Safety hints from HTTP verbs.** MCP tool annotations are derived from the verb: GET is read-only and idempotent; POST, PUT, PATCH, and DELETE are flagged destructive (PUT and DELETE also idempotent). Exposing a destructive operation raises a build warning until you acknowledge it with `[McpTool(AllowDestructive = true)]`.
@@ -262,6 +262,21 @@ builder.Services.AddMcpEndpoints(
     o => o.Timeout = TimeSpan.FromMinutes(5),
     http => http.AddStandardResilienceHandler());   // the loopback client's IHttpClientBuilder
 ```
+
+**Per-tool timeout (1.8.0+).** One slow endpoint does not have to set the limit for every tool. `[McpTool(TimeoutSeconds = 300)]` limits that tool's loopback call; it works on controller actions, minimal-API handlers and lambdas, and on a controller class as the default for its actions (a positive action value wins). `0`, the default, means only `Timeout` applies; negative values are ignored. `Timeout` stays the upper bound, so a per-tool value above it never fires: to let a tool wait longer than 100 s, raise `Timeout` (or set it to `Timeout.InfiniteTimeSpan`) and give the faster tools their own limits.
+
+```csharp
+builder.Services.AddMcpEndpoints(o => o.Timeout = Timeout.InfiniteTimeSpan);
+
+[McpTool(TimeoutSeconds = 30)]                 // default for this controller's tools
+public class BookingsController : ControllerBase
+{
+    [HttpPost, McpTool(TimeoutSeconds = 300, AllowDestructive = true)]   // the slow supplier call
+    public Task<Booking> Book(BookingRequest request) => ...;
+}
+```
+
+When the per-tool limit elapses, the agent gets a tool error naming the call and the limit (`did not answer within 5 min (the tool's [McpTool(TimeoutSeconds)] limit)`) with the same may-still-complete warning. Cancelling the MCP request still cancels the call as a cancellation, not a timeout error. The value reaches the invoker as `McpToolOutputShape.Timeout`; a custom `IMcpEndpointInvoker` that relies on the default `InvokeToolAsync` gets the limit through the cancellation token it is passed. `TimeoutSeconds` is not part of the manifest hash.
 
 The loopback `HttpClient` is a typed client named `McpEndpointsOptions.HttpClientName`, so `services.AddHttpClient(McpEndpointsOptions.HttpClientName)` reaches it as well (delegating handlers, a primary handler, Polly).
 
@@ -523,15 +538,43 @@ The agent calls it with:
                "file": { "fileName": "invoice.pdf", "contentType": "application/pdf", "contentBase64": "JVBERi0x..." } } }
 ```
 
-- **Files.** Each file is a `McpFileArgument`: `fileName` and `contentBase64` are required, `contentType` defaults to `application/octet-stream`. A `data:application/pdf;base64,...` URL is accepted as `contentBase64` and supplies the type. File collections are arrays of it. The endpoint gets an ordinary `IFormFile` with that name, type and bytes.
-- **`[FromForm]` models** become one object argument generated from the model: file properties become `McpFileArgument`, other properties keep their type, and properties the agent leaves out are not sent, so the model keeps its defaults. Properties with `[Required]`/`[BindRequired]` or a non-nullable reference type are required, as MVC validates them. Nested objects are sent as `Parent.Child` fields; files inside nested objects and collections of objects are not supported.
-- **Part names** follow model binding: the parameter or property name, `[FromForm(Name = "...")]`, `[BindProperty(Name = "...")]`, `name.Member` when the model parameter has `[FromForm(Name = "name")]`. Collections repeat the key; values use the invariant culture. `[FromForm]` simple parameters are sent as form fields next to the files.
+- **Files.** Each file is a `McpFileArgument`: `fileName` is required, the content comes from exactly one of `contentBase64` or `resourceUri` (1.8.0+, see below), and `contentType` defaults to `application/octet-stream`. A `data:application/pdf;base64,...` URL is accepted as `contentBase64` and supplies the type. File collections are arrays of it. The endpoint gets an ordinary `IFormFile` with that name, type and bytes. The schema lists `contentBase64` and `resourceUri` as optional (a schema generated from a .NET type cannot say "one of"); their descriptions tell the agent, and a call with both or neither fails with a tool error.
+- **`[FromForm]` models** become one object argument generated from the model: file properties become `McpFileArgument`, other properties keep their type, and properties the agent leaves out are not sent, so the model keeps its defaults. Properties with `[Required]`/`[BindRequired]` or a non-nullable reference type are required, as MVC validates them. Nested objects are sent as `Parent.Child` fields, down to three levels.
+- **Files in nested objects** (1.8.0+). A nested object that holds files (`Request.Attachment.File`) gets its own generated class with `McpFileArgument` members, and the file is sent as the part `Attachment.File`, as MVC binds it. Nested objects without files keep their own type in the schema.
+- **Collections of objects** (1.8.0+). `List<Item>`, `Item[]` and other collections of a class are arrays of that item in the schema (an array of a generated item class when the item holds files), sent with indexed names: `Items[0].Name`, `Items[0].File`, `Items[1].Name`. Null items are skipped without leaving a gap in the indexes. MVC stops at the first index with no values, so an item whose members are all left out ends the list there.
+- **Part names** follow model binding: the parameter or property name, `[FromForm(Name = "...")]`, `[BindProperty(Name = "...")]`, `name.Member` when the model parameter has `[FromForm(Name = "name")]`. Collections of simple values repeat the key; values use the invariant culture. `[FromForm]` simple parameters are sent as form fields next to the files.
 - **Forms without files** (`[FromForm] string title`) are sent as `multipart/form-data` too; MVC and minimal APIs bind it like `application/x-www-form-urlencoded`.
 - **Limits.** `McpEndpointsOptions.MaxUploadBytes` (default 10 MiB) caps the decoded size of all files in one call. It is checked from the base64 length before anything is decoded, and a larger call fails with a tool error. Invalid base64 or an invalid content type also fails the tool with a message, without calling the endpoint. Base64 travels inside the MCP request, so the MCP endpoint's request size limit and the endpoint's own limits (`FormOptions.MultipartBodyLengthLimit`, `[RequestSizeLimit]`) still apply.
 - **File names** reach the endpoint without directory parts or control characters (`../../x.pdf` becomes `x.pdf`). Still treat `IFormFile.FileName` as untrusted, as for any upload.
 - **Minimal APIs.** Form-bound handlers validate antiforgery tokens when `UseAntiforgery()` is on; the loopback call has none, so mark API endpoints called by agents with `.DisableAntiforgery()`.
-- **Custom invokers** receive a `McpFormBody` as the body of `InvokeToolAsync`; send `McpFormBody.ToMultipartContent(maxUploadBytes)`. The default interface implementation throws `NotSupportedException` instead of sending it as JSON.
-- Passing a large file by MCP resource URI instead of base64 is not supported yet.
+- **Custom invokers** receive a `McpFormBody` as the body of `InvokeToolAsync`; send `await McpFormBody.ToMultipartContentAsync(options, httpContext, ct)` (or `ToMultipartContent(maxUploadBytes)`, which has no resolver). The default interface implementation throws `NotSupportedException` instead of sending it as JSON.
+
+### Files by resource URI (1.8.0+)
+
+A large file costs a lot of the model's context as base64. An agent can name it with `resourceUri` instead, and the server reads it, but only through a resolver the app provides. McpIt never fetches a URI on its own: with no resolver set, a `resourceUri` argument fails with a tool error saying resource URIs are not enabled.
+
+```csharp
+builder.Services.AddMcpEndpoints(o => o.FileResolver = async (uri, context, ct) =>
+{
+    // The resolver is the allow-list: serve only your own scheme, and only to callers allowed to read it.
+    if (uri.Scheme != "app" || uri.Host != "files") return null;          // "not found or not allowed"
+    var store = context.Services!.GetRequiredService<IFileStore>();
+    var user = context.HttpContext?.User;
+    var file = await store.FindAsync(uri.AbsolutePath.Trim('/'), user, ct);
+    return file is null ? null
+        : new McpResolvedFile(file.OpenRead()) { ContentType = file.ContentType, FileName = file.Name, Length = file.Size };
+});
+```
+
+```json
+{ "file": { "fileName": "scan.pdf", "resourceUri": "app://files/7f3c" } }
+```
+
+- **Security.** The resolver decides what may be read. Never pass the URI to an `HttpClient` unchecked: an agent could then make your server request internal addresses or cloud metadata endpoints (SSRF). Accept only the schemes and hosts (or ids) you serve, and check the caller (`context.HttpContext.User`) may read that file.
+- **Size.** Resolved content counts toward `MaxUploadBytes` with the base64 files of the same call. McpIt reads the stream at most one byte past what is left, then fails the call; a `Length` over the limit fails before anything is read. `context.MaxBytes` tells the resolver what is left. The content goes into the multipart part as is, without a base64 round trip.
+- **Name and type.** The agent's `fileName` and `contentType` win; the resolver's `FileName` and `ContentType` fill in when they are empty.
+- **Failures.** `null` means "not found or not allowed". An exception reaches the agent as "could not be read from its resourceUri", without its message (which may carry paths or hosts); throw `McpException` to give the agent a specific reason. Each file has `McpEndpointsOptions.FileResolveTimeout` (default 30 s) to be resolved and read; cancelling the MCP request cancels the resolver too. In every failure case the endpoint is not called.
+- **MCP resources of this server.** There is no built-in resolver for resources registered with the MCP server (`WithResources`): SDK 1.4.0 has no supported way to call the server's own `resources/read` handlers from a tool. Resolve such URIs in your `FileResolver` from the same store the resource handler reads.
 
 ---
 
@@ -738,12 +781,43 @@ builder.Services.AddMcpServer()
 
 | Option | Default | Effect |
 |---|---|---|
-| `Mode` | `ListAll` | `SearchOnly` hides the catalog tools from `tools/list` and adds `inputSchema` to search results. |
-| `AlwaysListed` | empty | Catalog tool names kept in `tools/list` in search-only mode. A name that is not in the catalog throws at startup. |
+| `Mode` | `ListAll` | `SearchOnly` hides the catalog tools from `tools/list` and adds `inputSchema` to search results. `Dynamic` (1.8.0+) does the same and adds found tools to the session's list (below). |
+| `AlwaysListed` | empty | Catalog tool names kept in `tools/list` in `SearchOnly` and `Dynamic` mode. A name that is not in the catalog throws at startup. |
 | `EnableCallTool` | `false` | Adds `call_tool(name, arguments)` for clients that only call tools they saw in `tools/list`. |
 | `CallToolName` | `call_tool` | Renames that meta-tool. |
+| `MaxDiscoveredTools` | `20` | `Dynamic` mode only: found tools kept per session (1 to 500); the least recently found leaves first. |
 
-`call_tool` does not invoke the target itself: a request filter placed first in the server's `tools/call` pipeline rewrites the request into a call of the named tool, so your other request filters, `RequiredScope` gates, tracing and logging see the real tool. Hiding uses a `tools/list` request filter too; hidden tools stay registered. The list is the same for every session: the dynamic variant (adding found tools to a session's list with `notifications/tools/list_changed`) is not implemented.
+`call_tool` does not invoke the target itself: a request filter placed first in the server's `tools/call` pipeline rewrites the request into a call of the named tool, so your other request filters, `RequiredScope` gates, tracing and logging see the real tool. Hiding uses a `tools/list` request filter too; hidden tools stay registered.
+
+**Pin a tool on the endpoint (1.8.0+).** Instead of listing names in `o.AlwaysListed`, mark the endpoint. The pin then follows a rename, and a controller class can pin all its tools:
+
+```csharp
+[HttpGet("me")]
+[McpTool(AlwaysListed = true)]
+public ActionResult<Profile> GetProfile() { ... }
+```
+
+The generator writes it into `McpItToolCatalog` (`McpToolDescriptor.AlwaysListed`) and `WithToolSearch` pins those tools in addition to `o.AlwaysListed`. On a controller class it is a default that an action's explicit `AlwaysListed = false` overrides. It has no effect in `ListAll` mode and is not part of the manifest hash.
+
+**Dynamic mode: found tools join the session's list (1.8.0+).** In search-only mode a found tool never appears in `tools/list`, so clients that only call listed tools must go through `call_tool`, which hides the tool's own schema and annotations. `ToolSearchMode.Dynamic` starts with the same small list; after each `search_tools` call the tools it found are added to that session's `tools/list` and the server sends the session `notifications/tools/list_changed`, so the client refreshes its list and shows the real tools:
+
+```csharp
+builder.Services.AddMcpServer()
+    .WithHttpTransport()                    // stateful sessions (the default); not Stateless = true
+    .WithToolsFromAssembly()
+    .WithToolSearch(McpItToolCatalog.Tools, o =>
+    {
+        o.Mode = ToolSearchMode.Dynamic;
+        o.MaxDiscoveredTools = 20;          // per session; least recently found leaves first
+    });
+```
+
+- Each session has its own set: one client's searches never change another client's list. A search that only finds tools already in the set sends no notification.
+- The set lives in memory, keyed by the MCP session id, and only live sessions are tracked: McpIt wraps `HttpServerTransportOptions.RunSessionHandler` (calling your own handler if you set one) to register a session when it starts and drop it when it ends (deleted by the client, idle timeout, shutdown). A search from a session that already ended, or with an id that was never started, changes nothing. Transports without a session id, such as stdio, are one session per process, registered on first use.
+- At most 10,000 sessions are tracked at once (the SDK's default `MaxIdleSessionCount`). Past that, a new session gets the plain search-only list; live sessions are never evicted to make room.
+- It needs stateful sessions. With `WithHttpTransport(o => o.Stateless = true)` the server fails at startup (an `OptionsValidationException` from `MapMcp` or host start) that names the conflict. Use `SearchOnly` for stateless servers. With several server instances behind a load balancer, keep a session on one instance; the found-tool set is not shared between instances.
+- The server advertises the `tools.listChanged` capability. Only hidden catalog tools that are registered on the server can join the list, and calls still go through the normal `tools/call` pipeline and filters.
+- Clients that ignore `list_changed` behave as in search-only mode: they can still call any found tool by name or through `call_tool`.
 
 **Discovery documents.** Let agents and crawlers find your MCP server before they connect. `MapMcpDiscovery` builds three documents once at startup from the same catalog:
 

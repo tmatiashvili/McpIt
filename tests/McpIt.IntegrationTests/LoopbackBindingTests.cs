@@ -29,7 +29,14 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
         builder.Services.AddMcpServer()
             .WithHttpTransport(o => o.Stateless = true)
             .WithToolsFromAssembly(typeof(LoopbackBindingTests).Assembly);
-        builder.Services.AddMcpEndpoints();
+        // (#30) A test resolver that serves only test://files/<name>; anything else is not allowed.
+        builder.Services.AddMcpEndpoints(o => o.FileResolver = (uri, context, _) =>
+            ValueTask.FromResult(uri.Scheme == "test" && uri.Host == "files"
+                ? new McpResolvedFile(System.Text.Encoding.UTF8.GetBytes("resolved " + uri.AbsolutePath.TrimStart('/')))
+                {
+                    ContentType = "text/plain", FileName = uri.AbsolutePath.TrimStart('/'),
+                }
+                : null));
 
         _app = builder.Build();
         _app.MapControllers();
@@ -124,17 +131,34 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
         Assert.Equal(["onlyHotels", "salesMode"], required);
 
         Assert.Equal(
-            "onlyHotels=True;salesMode=b2c;city=-;country=[];page=1;raw=?onlyHotels=True&salesMode=b2c",
+            "onlyHotels=True;salesMode=b2c;city=-;country=[];page=1;raw=?onlyHotels=true&salesMode=b2c",
             await Call("binding_countries", new() { ["onlyHotels"] = true, ["salesMode"] = "b2c" }));
 
         Assert.Equal(
             "onlyHotels=False;salesMode=b2b;city=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301;country=[TR];page=2;" +
-            "raw=?onlyHotels=False&salesMode=b2b&departureCityId=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301&countryCode=TR&page=2",
+            "raw=?onlyHotels=false&salesMode=b2b&departureCityId=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301&countryCode=TR&page=2",
             await Call("binding_countries", new()
             {
                 ["onlyHotels"] = false, ["salesMode"] = "b2b", ["page"] = 2,
                 ["departureCityId"] = "3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301", ["countryCode"] = "TR",
             }));
+    }
+
+    // ------------------------------------------------------------------ #25 simple query values
+
+    [Fact]
+    public async Task Issue_repro_int_array_query_parameter_binds_every_item()
+    {
+        Assert.Equal("ids=1,2;tags=a b|c&d;open=True;since=2027-05-01T13:45:30.0000000+04:00;raw=" +
+            "?ids=1&ids=2&tag=a%20b&tag=c%26d&open=true&since=2027-05-01T13%3A45%3A30.0000000%2B04%3A00",
+            await Call("binding_ordersByIds", new()
+            {
+                ["ids"] = new[] { 1, 2 }, ["tags"] = new[] { "a b", "c&d" }, ["open"] = true,
+                ["since"] = "2027-05-01T13:45:30+04:00",
+            }));
+
+        // Optional collections left out send nothing.
+        Assert.Equal("ids=7;tags=;open=-;since=-;raw=?ids=7", await Call("binding_ordersByIds", new() { ["ids"] = new[] { 7 } }));
     }
 
     [Fact]
@@ -206,6 +230,76 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
         {
             ["request"] = new Dictionary<string, object?> { ["orderId"] = orderId },
         }));
+    }
+
+    // ------------------------------------------------------------------ #30 resource URIs, nesting, collections
+
+    [Fact]
+    public async Task Resource_uri_upload_is_read_by_the_resolver_and_reaches_the_endpoint()
+    {
+        Assert.Equal(
+            "folder=inbox;note=-;form=True;file=file:report.txt:text/plain:resolved report.txt",
+            await Call("binding_uploadFile", new()
+            {
+                ["folder"] = "inbox",
+                ["file"] = new Dictionary<string, object?> { ["fileName"] = "", ["resourceUri"] = "test://files/report.txt" },
+            }));
+
+        // A URI the resolver does not serve is refused, and the endpoint is not called.
+        var result = await _client!.CallToolAsync("binding_uploadFile", new Dictionary<string, object?>
+        {
+            ["folder"] = "inbox",
+            ["file"] = new Dictionary<string, object?> { ["fileName"] = "x", ["resourceUri"] = "http://169.254.169.254/latest" },
+        });
+        Assert.True(result.IsError);
+        Assert.Contains("not found or is not allowed", Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+    }
+
+    [Fact]
+    public async Task File_in_a_nested_object_is_bound_by_MVC()
+    {
+        Assert.Equal(
+            "title=Dent;caption=front;file=Attachment.File:front.jpg:pixels",
+            await Call("binding_fileClaim", new()
+            {
+                ["request"] = new Dictionary<string, object?>
+                {
+                    ["title"] = "Dent",
+                    ["attachment"] = new Dictionary<string, object?>
+                    {
+                        ["caption"] = "front", ["file"] = FileArg("front.jpg", "pixels", "image/jpeg"),
+                    },
+                },
+            }));
+    }
+
+    [Fact]
+    public async Task Collections_of_objects_are_bound_by_MVC_from_indexed_names()
+    {
+        Assert.Equal(
+            "batch=7;items=[a=Items[0].File:a.txt:first|b=none|c=Items[2].File:c.txt:resolved x];lines=[A-1x2|B-2x1]",
+            await Call("binding_uploadBatch", new()
+            {
+                ["request"] = new Dictionary<string, object?>
+                {
+                    ["batch"] = 7,
+                    ["items"] = new object[]
+                    {
+                        new Dictionary<string, object?> { ["name"] = "a", ["file"] = FileArg("a.txt", "first") },
+                        new Dictionary<string, object?> { ["name"] = "b" },
+                        new Dictionary<string, object?>
+                        {
+                            ["name"] = "c",
+                            ["file"] = new Dictionary<string, object?> { ["fileName"] = "c.txt", ["resourceUri"] = "test://files/x" },
+                        },
+                    },
+                    ["lines"] = new object[]
+                    {
+                        new Dictionary<string, object?> { ["sku"] = "A-1", ["qty"] = 2 },
+                        new Dictionary<string, object?> { ["sku"] = "B-2", ["qty"] = 1 },
+                    },
+                },
+            }));
     }
 
     [Fact]

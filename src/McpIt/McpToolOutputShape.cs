@@ -49,6 +49,21 @@ public sealed class McpToolOutputShape
     /// <summary>Maximum number of items kept from a JSON array answer.</summary>
     public int? MaxItems { get; }
 
+    /// <summary>
+    /// The tool's own loopback time limit from <c>[McpTool(TimeoutSeconds = n)]</c> (issue #27, 1.8.0+),
+    /// or <c>null</c> to rely on <see cref="McpEndpointsOptions.Timeout"/> alone. Not part of the output
+    /// shaping (<see cref="HasShaping"/>); it travels here so <see cref="IMcpEndpointInvoker"/> keeps its
+    /// signature.
+    /// <para>
+    /// <see cref="HttpClientMcpEndpointInvoker"/> and the default
+    /// <see cref="IMcpEndpointInvoker.InvokeToolAsync"/> implementation cancel the call through a linked
+    /// token when it elapses and throw an <c>McpException</c> naming the limit. The <c>HttpClient</c>
+    /// timeout stays the upper bound. Zero, negative and <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>
+    /// values set no limit.
+    /// </para>
+    /// </summary>
+    public System.TimeSpan? Timeout { get; init; }
+
     /// <summary>Applies the shape to <paramref name="text"/> with <see cref="OutputShaper.Shape(string, int?, string[], int?)"/>.</summary>
     public string Apply(string text) => OutputShaper.Shape(text, MaxLength, Fields, MaxItems);
 }

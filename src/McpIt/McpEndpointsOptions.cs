@@ -142,7 +142,8 @@ public sealed class McpEndpointsOptions
 
     /// <summary>
     /// Largest total size, in bytes, of the files an agent uploads in one tool call (the decoded
-    /// <see cref="McpFileArgument.ContentBase64"/> of all file arguments). Default 10 MiB
+    /// <see cref="McpFileArgument.ContentBase64"/> of all file arguments, plus content read through
+    /// <see cref="FileResolver"/> for <see cref="McpFileArgument.ResourceUri"/>). Default 10 MiB
     /// (<see cref="McpFormBody.DefaultMaxUploadBytes"/>).
     /// <para>
     /// The size is computed from the base64 length before anything is decoded; a larger call fails
@@ -154,6 +155,32 @@ public sealed class McpEndpointsOptions
     /// </para>
     /// </summary>
     public long MaxUploadBytes { get; set; } = McpFormBody.DefaultMaxUploadBytes;
+
+    /// <summary>
+    /// (1.8.0+) Reads the files agents name by <see cref="McpFileArgument.ResourceUri"/> instead of
+    /// sending base64. <c>null</c> (the default) refuses resource URIs: such a call fails with a tool
+    /// error saying they are not enabled, and nothing is fetched.
+    /// <para>
+    /// McpIt never fetches a URI by itself. The resolver is the allow-list: it decides which URIs
+    /// (schemes, hosts, ids) it serves and whether the caller may read them, and returns <c>null</c>
+    /// for anything else. Do not pass the URI to an <c>HttpClient</c> unchecked: an agent could then
+    /// make the server request internal addresses (SSRF). Content it returns is read up to the
+    /// remaining <see cref="MaxUploadBytes"/> and sent as the file part without base64.
+    /// </para>
+    /// <para>
+    /// The resolver has <see cref="FileResolveTimeout"/> for each file. A timeout or an exception
+    /// fails the call with a short tool error that does not include the exception's message (an
+    /// <see cref="ModelContextProtocol.McpException"/> the resolver throws is passed through as is).
+    /// </para>
+    /// </summary>
+    public McpFileResolver? FileResolver { get; set; }
+
+    /// <summary>
+    /// (1.8.0+) How long <see cref="FileResolver"/> may take to return and read one file. Default 30
+    /// seconds. Must be positive or <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>;
+    /// <c>AddMcpEndpoints</c> throws <see cref="ArgumentOutOfRangeException"/> otherwise.
+    /// </summary>
+    public TimeSpan FileResolveTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// The JSON options loopback request bodies are serialized with. Set it to change property

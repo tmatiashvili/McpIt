@@ -60,8 +60,18 @@ app.UseForwardedHeaders();                                 // before rate limiti
   before decoding. File names lose directory parts and control characters, but the endpoint must
   still treat `IFormFile.FileName` as untrusted. Minimal-API form handlers need
   `.DisableAntiforgery()` (the loopback call has no antiforgery token).
-- Slow endpoints: `options.Timeout` (default 100 s). A timed-out write may still commit; make slow
-  writes idempotent before letting agents retry them.
+- Uploads by resource URI (1.8.0+): `options.FileResolver = (uri, ctx, ct) => ...` reads files
+  agents name with `resourceUri`. McpIt never fetches URIs itself; unset (the default), a
+  `resourceUri` is a tool error. The resolver is the allow-list and owns the SSRF risk: accept only
+  your own scheme/host/ids, never hand the URI to an `HttpClient` unchecked (internal addresses,
+  cloud metadata), and check `ctx.HttpContext.User` may read the file. Return `null` for anything
+  else. Resolved content counts toward `MaxUploadBytes` and is read at most one byte past the
+  limit; `FileResolveTimeout` (30 s) bounds each file. Resolver exceptions reach the agent as a
+  fixed "could not be read" message (no exception text); throw `McpException` for a specific one.
+- Slow endpoints: `options.Timeout` (default 100 s), or per tool `[McpTool(TimeoutSeconds = n)]`
+  (1.8.0+; capped by `options.Timeout`, so raise that or set `Timeout.InfiniteTimeSpan` for longer
+  values). A timed-out write may still commit; make slow writes idempotent before letting agents
+  retry them.
 
 ## Per-tool scope gate
 

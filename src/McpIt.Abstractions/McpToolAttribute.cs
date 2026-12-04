@@ -101,4 +101,34 @@ public sealed class McpToolAttribute : Attribute
     /// </para>
     /// </summary>
     public bool StructuredOutput { get; set; } = true;
+
+    /// <summary>
+    /// Time limit, in seconds, for this tool's loopback call (1.8.0+). <c>0</c> (the default) uses
+    /// <c>McpEndpointsOptions.Timeout</c> alone; a negative value is ignored like <c>0</c>. When the limit
+    /// elapses the call is abandoned and the agent gets an error naming the limit; the endpoint may still
+    /// complete the call.
+    /// <para>
+    /// <c>McpEndpointsOptions.Timeout</c> (the loopback <c>HttpClient</c> timeout, 100 s by default) stays
+    /// the upper bound: a larger value here only takes effect when that option is at least as large, or
+    /// <c>Timeout.InfiniteTimeSpan</c>.
+    /// </para>
+    /// <para>
+    /// On a controller <b>class</b> this acts as a default for its actions; an action that sets a
+    /// positive value wins.
+    /// </para>
+    /// </summary>
+    public int TimeoutSeconds { get; set; }
+
+    /// <summary>
+    /// Keeps the tool in <c>tools/list</c> when <c>WithToolSearch</c> runs in search-only or
+    /// dynamic mode, for the few tools an agent needs on every task (1.8.0+). Same effect as
+    /// adding the tool's name to <c>McpToolSearchOptions.AlwaysListed</c>, but declared on the
+    /// endpoint, so it follows renames. No effect in the default list-all mode; not part of the
+    /// manifest hash.
+    /// <para>
+    /// On a controller <b>class</b> this acts as a default for its actions; an action that sets it
+    /// explicitly wins.
+    /// </para>
+    /// </summary>
+    public bool AlwaysListed { get; set; }
 }

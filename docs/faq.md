@@ -1,6 +1,6 @@
 # McpIt FAQ
 
-Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.7.0 (current NuGet release) unless marked otherwise.
+Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.8.0 (current NuGet release) unless marked otherwise.
 
 - Package: [`McpIt` on NuGet](https://www.nuget.org/packages/McpIt)
 - Source: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
@@ -152,11 +152,13 @@ Forwarding without a pinned `BaseAddress` throws at startup, because an auto-det
 
 ### What does the agent see when an endpoint fails or returns a file?
 
-A non-2xx answer becomes a tool error (`isError: true`) with text such as `HTTP 404 Not Found: {...}`. Set `AddMcpEndpoints(o => o.ErrorDetail = McpErrorDetail.Status)` to leave error bodies out, or `McpErrorDetail.None` to hide the status too. An image comes back as MCP image content, audio as audio content, and other binary types (PDF, Excel, `application/octet-stream`) as an embedded resource with a base64 blob, up to `MaxBinaryBytes` (1 MiB by default); larger files are described in one line instead. A loopback call that exceeds `Timeout` (100 s by default) returns an error saying the endpoint may still complete it.
+A non-2xx answer becomes a tool error (`isError: true`) with text such as `HTTP 404 Not Found: {...}`. Set `AddMcpEndpoints(o => o.ErrorDetail = McpErrorDetail.Status)` to leave error bodies out, or `McpErrorDetail.None` to hide the status too. An image comes back as MCP image content, audio as audio content, and other binary types (PDF, Excel, `application/octet-stream`) as an embedded resource with a base64 blob, up to `MaxBinaryBytes` (1 MiB by default); larger files are described in one line instead. A loopback call that exceeds `Timeout` (100 s by default) returns an error saying the endpoint may still complete it. Give one slow tool its own limit with `[McpTool(TimeoutSeconds = 300)]` (1.8.0+); `Timeout` stays the upper bound, so raise it too (or set `Timeout.InfiniteTimeSpan`).
 
 ### Can an agent call an endpoint that takes a file upload?
 
-Yes. An `IFormFile`, `IFormFileCollection`/`IFormFile[]`/`List<IFormFile>` or `[FromForm]` model argument becomes a file argument `{ "fileName", "contentType", "contentBase64" }` (or an array of them, or an object generated from the model), and the tool posts `multipart/form-data` with the part names model binding reads. `McpEndpointsOptions.MaxUploadBytes` (10 MiB by default) caps the files of one call; invalid base64 is a tool error. Minimal-API form handlers need `.DisableAntiforgery()`, since the loopback call carries no antiforgery token. Resource URIs instead of base64 are not supported yet.
+Yes. An `IFormFile`, `IFormFileCollection`/`IFormFile[]`/`List<IFormFile>` or `[FromForm]` model argument becomes a file argument `{ "fileName", "contentType", "contentBase64" }` (or an array of them, or an object generated from the model), and the tool posts `multipart/form-data` with the part names model binding reads. `McpEndpointsOptions.MaxUploadBytes` (10 MiB by default) caps the files of one call; invalid base64 is a tool error. Minimal-API form handlers need `.DisableAntiforgery()`, since the loopback call carries no antiforgery token.
+
+Since 1.8.0 a `[FromForm]` model may hold files in nested objects (sent as `Attachment.File`) and collections of objects (sent as `Items[0].Name`, `Items[0].File`), as MVC model binding reads them. A file may also be named by `resourceUri` instead of `contentBase64`, but only when the app sets `McpEndpointsOptions.FileResolver`: McpIt never fetches a URI itself, and the resolver is responsible for allowing only its own resources (fetching arbitrary URLs would be SSRF). Without a resolver a `resourceUri` is a tool error. There is no built-in resolver for the MCP server's own resources; resolve them in your `FileResolver` from the store the resource handler reads.
 
 ### My per-IP rate limits and IP rules see every agent as 127.0.0.1
 
@@ -257,6 +259,14 @@ That is the default (`ToolSearchMode.ListAll`): `search_tools` is added next to 
 ```
 
 `tools/list` then returns `search_tools`, `call_tool` when enabled, the pinned tools and any tool outside the catalog. Search results include each tool's `inputSchema`, and `tools/call` accepts every tool by name, listed or not. Enable `call_tool` for clients that refuse to call a tool they did not see in `tools/list`; it dispatches through the server's own `tools/call` pipeline, so request filters, scope gates and tracing still apply.
+
+### How do I keep a tool listed in search-only mode without naming it in `Program.cs`?
+
+Mark the endpoint with `[McpTool(AlwaysListed = true)]` (1.8.0+). `WithToolSearch` pins it in addition to the names in `o.AlwaysListed`, and the pin follows a rename. On a controller class it pins every tool of that class unless an action sets `AlwaysListed = false`. It has no effect in the default list-all mode and does not change the manifest hash.
+
+### Can a tool found with `search_tools` show up in `tools/list`?
+
+Yes, with `o.Mode = ToolSearchMode.Dynamic` (1.8.0+). After each search the found tools join that session's `tools/list` and the server sends `notifications/tools/list_changed`, so the client refreshes its list and sees each tool with its own schema and annotations. Each session keeps at most `o.MaxDiscoveredTools` found tools (default 20, least recently found leaves first), and other sessions are not affected. It needs stateful sessions: with `WithHttpTransport(o => o.Stateless = true)` the server fails at startup with a message saying so; use `SearchOnly` there. The per-session set is kept in memory for live sessions only (registered when the session starts, dropped when it ends), for at most 10,000 sessions at once; beyond that a new session gets the search-only list.
 
 
 ---

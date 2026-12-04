@@ -108,9 +108,20 @@ public static class Emitter
             """;
     }
 
-    // "null" when the tool has neither [McpToolOutput] nor an outputSchema, otherwise a
-    // McpToolOutputShape construction. The two never combine: shaping turns the outputSchema off.
+    // "null" when the tool has neither [McpToolOutput], an outputSchema nor [McpTool(TimeoutSeconds)],
+    // otherwise a McpToolOutputShape construction. Shaping and the outputSchema never combine (shaping
+    // turns the outputSchema off); the per-tool timeout (#27) is an initializer on either.
     private static string BuildOutputShapeExpression(EndpointModel model)
+    {
+        var shape = BuildShapeConstruction(model);
+        if (model.TimeoutSeconds is not { } seconds)
+            return shape;
+        return (shape == "null" ? "new global::McpIt.McpToolOutputShape(null, null, null)" : shape) +
+            " { Timeout = global::System.TimeSpan.FromSeconds(" +
+            seconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + ") }";
+    }
+
+    private static string BuildShapeConstruction(EndpointModel model)
     {
         if (model.OutputSchema is { } schema)
             return "new global::McpIt.McpToolOutputShape(null, null, null, global::McpIt.McpStructuredContent." +
@@ -457,31 +468,24 @@ public static class Emitter
         return $"global::McpIt.QueryStringBuilder.Build({arrayExpr})";
     }
 
+    // A simple query parameter goes through McpIt.QueryStringBuilder.Pair, like the members of a
+    // flattened object: a collection repeats the key per item (ids=1&ids=2), a null value or item
+    // is left out, booleans are true/false and dates use the round-trip "O" format (#25).
     private static string QueryPair(ParameterModel p)
     {
-        var key = p.WireName ?? p.Name;
-        var convertExpr =
-            "global::System.Uri.EscapeDataString(" +
-            $"global::System.Convert.ToString({p.Name}, global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty)";
-
-        // Non-nullable types (no trailing '?') must not use the `is null` ternary guard:
-        // value types (int, double, bool ...) can never be null, so the compiler rejects
-        // the `x is null` pattern with CS0037. Non-nullable reference types are treated
-        // the same way -- they always contribute a query-string entry.
-        var nullable = p.TypeFullyQualified.EndsWith("?", System.StringComparison.Ordinal);
+        // WireName ([FromQuery(Name = ...)]) is already escaped by the classifier.
+        var key = Literal(p.WireName ?? System.Uri.EscapeDataString(p.Name));
+        var pair = $"global::McpIt.QueryStringBuilder.Pair({key}, {p.Name})";
 
         // An optional parameter left at its declared default is omitted: the endpoint applies
         // the same default, and an empty value ("countryCode=") could bind differently (#16).
-        var omitWhen = new List<string>();
-        if (nullable) omitWhen.Add($"{p.Name} is null");
-        if (p.IsOptional && p.DefaultValue != "null")
-            omitWhen.Add($"global::System.Collections.Generic.EqualityComparer<{p.TypeFullyQualified}>.Default.Equals({p.Name}, {p.DefaultValue})");
+        // A null default needs no check: Pair already leaves a null value out.
+        if (!p.IsOptional || p.DefaultValue == "null")
+            return pair;
 
-        if (omitWhen.Count == 0)
-            return $"\"{key}=\" + {convertExpr}";
-
-        // Nullable types: omit the entry from the query string when the value is null.
-        return $"(({string.Join(" || ", omitWhen)}) ? null : \"{key}=\" + {convertExpr})";
+        var atDefault =
+            $"global::System.Collections.Generic.EqualityComparer<{p.TypeFullyQualified}>.Default.Equals({p.Name}, {p.DefaultValue})";
+        return $"({atDefault} ? null : {pair})";
     }
 
     // Returns the object-cast body expression, or a typed null when there is no body parameter.

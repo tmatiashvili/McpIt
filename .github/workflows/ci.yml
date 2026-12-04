@@ -24,6 +24,19 @@ jobs:
       - run: dotnet build McpIt.slnx -c Release --no-restore
       - run: dotnet test McpIt.slnx -c Release --no-build --verbosity normal
 
+  aot-smoke:
+    # Full native AOT publish of benchmarks/McpIt.AotCheck; fails on any McpIt-origin
+    # IL2xxx/IL3xxx diagnostic (#26). Separate from build-test and not a dependency of publish.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the native AOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - run: bash benchmarks/aot-publish-smoke.sh
+
   publish:
     # Runs only when you push a version tag like v1.0.0, and only after tests pass.
     needs: build-test

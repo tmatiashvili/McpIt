@@ -287,4 +287,170 @@ public class HttpClientMcpEndpointInvokerTests
 
         Assert.Equal("401 body", body);
     }
+
+    // Invoker whose incoming MCP request came from the given peer address (null = unknown) and
+    // carries the given headers. Explicit base address, as a real app would pin.
+    private static HttpClientMcpEndpointInvoker WithIncomingPeer(
+        HttpClient http, McpEndpointsOptions options, string? remoteIp, params (string Name, string Value)[] headers)
+    {
+        options.BaseAddress ??= new Uri("http://localhost/");
+        var ctx = new DefaultHttpContext();
+        ctx.Connection.RemoteIpAddress = remoteIp is null ? null : IPAddress.Parse(remoteIp);
+        foreach (var (name, value) in headers)
+            ctx.Request.Headers[name] = value;
+        return new HttpClientMcpEndpointInvoker(http, new HttpContextAccessor { HttpContext = ctx }, options);
+    }
+
+    private static string? Header(HttpRequestMessage request, string name) =>
+        request.Headers.TryGetValues(name, out var values) ? string.Join("|", values) : null;
+
+    [Fact]
+    public async Task ForwardClientAddress_is_off_by_default()
+    {
+        var handler = new CapturingHandler();
+        var options = new McpEndpointsOptions();
+        Assert.False(options.ForwardClientAddress);
+        var invoker = WithIncomingPeer(new HttpClient(handler), options, "203.0.113.7",
+            ("X-Forwarded-For", "198.51.100.1"), ("X-Real-IP", "198.51.100.1"));
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.False(handler.Last!.Headers.Contains("X-Forwarded-For"));
+        Assert.False(handler.Last!.Headers.Contains("X-Real-IP"));
+    }
+
+    [Fact]
+    public async Task ForwardClientAddress_adds_x_forwarded_for_with_the_remote_ip()
+    {
+        var handler = new CapturingHandler();
+        var invoker = WithIncomingPeer(new HttpClient(handler),
+            new McpEndpointsOptions { ForwardClientAddress = true }, "203.0.113.7");
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.Equal("203.0.113.7", Header(handler.Last!, "X-Forwarded-For"));
+        Assert.False(handler.Last!.Headers.Contains("X-Real-IP")); // never synthesized
+    }
+
+    [Fact]
+    public async Task ForwardClientAddress_appends_to_an_existing_chain()
+    {
+        var handler = new CapturingHandler();
+        var invoker = WithIncomingPeer(new HttpClient(handler),
+            new McpEndpointsOptions { ForwardClientAddress = true }, "10.0.0.5",
+            ("X-Forwarded-For", "198.51.100.1, 192.0.2.44"));
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.Equal("198.51.100.1, 192.0.2.44, 10.0.0.5", Header(handler.Last!, "X-Forwarded-For"));
+    }
+
+    [Fact]
+    public async Task ForwardClientAddress_joins_a_multi_value_incoming_chain_into_one_header()
+    {
+        var handler = new CapturingHandler();
+        var ctxOptions = new McpEndpointsOptions { ForwardClientAddress = true, BaseAddress = new Uri("http://localhost/") };
+        var ctx = new DefaultHttpContext();
+        ctx.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.5");
+        ctx.Request.Headers["X-Forwarded-For"] = new Microsoft.Extensions.Primitives.StringValues(new[] { "198.51.100.1", "192.0.2.44" });
+        var invoker = new HttpClientMcpEndpointInvoker(
+            new HttpClient(handler), new HttpContextAccessor { HttpContext = ctx }, ctxOptions);
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.True(handler.Last!.Headers.TryGetValues("X-Forwarded-For", out var values));
+        Assert.Equal("198.51.100.1, 192.0.2.44, 10.0.0.5", Assert.Single(values!));
+    }
+
+    [Fact]
+    public async Task ForwardClientAddress_passes_x_real_ip_through()
+    {
+        var handler = new CapturingHandler();
+        var invoker = WithIncomingPeer(new HttpClient(handler),
+            new McpEndpointsOptions { ForwardClientAddress = true }, "10.0.0.5",
+            ("X-Real-IP", "198.51.100.1"));
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.Equal("198.51.100.1", Header(handler.Last!, "X-Real-IP"));
+        Assert.Equal("10.0.0.5", Header(handler.Last!, "X-Forwarded-For"));
+    }
+
+    [Fact]
+    public async Task ForwardClientAddress_is_a_noop_when_there_is_no_http_context()
+    {
+        var handler = new CapturingHandler();
+        var invoker = new HttpClientMcpEndpointInvoker(
+            new HttpClient(handler), new HttpContextAccessor(),
+            new McpEndpointsOptions { BaseAddress = new Uri("http://localhost/"), ForwardClientAddress = true });
+
+        var body = await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.Equal("RESPONSE", body);
+        Assert.False(handler.Last!.Headers.Contains("X-Forwarded-For"));
+    }
+
+    [Fact]
+    public async Task ForwardClientAddress_adds_nothing_when_the_remote_ip_is_unknown()
+    {
+        var handler = new CapturingHandler();
+        var invoker = WithIncomingPeer(new HttpClient(handler),
+            new McpEndpointsOptions { ForwardClientAddress = true }, remoteIp: null,
+            ("X-Forwarded-For", "198.51.100.1"));
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        // No observed peer: the client-supplied chain is not forwarded on its own either.
+        Assert.False(handler.Last!.Headers.Contains("X-Forwarded-For"));
+    }
+
+    [Theory]
+    [InlineData("2001:db8::1", "2001:db8::1")]
+    [InlineData("::1", "::1")]
+    [InlineData("::ffff:203.0.113.7", "203.0.113.7")] // IPv4-mapped (dual-mode socket) is written as IPv4
+    public async Task ForwardClientAddress_formats_ipv6_addresses(string remoteIp, string expected)
+    {
+        var handler = new CapturingHandler();
+        var invoker = WithIncomingPeer(new HttpClient(handler),
+            new McpEndpointsOptions { ForwardClientAddress = true }, remoteIp,
+            ("X-Forwarded-For", "198.51.100.1"));
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.Equal("198.51.100.1, " + expected, Header(handler.Last!, "X-Forwarded-For"));
+    }
+
+    [Theory]
+    [InlineData("X-Forwarded-For")]
+    [InlineData("x-forwarded-for")]
+    public async Task ForwardClientAddress_and_allowlisted_x_forwarded_for_do_not_duplicate(string allowlisted)
+    {
+        var handler = new CapturingHandler();
+        var options = new McpEndpointsOptions { ForwardClientAddress = true };
+        options.ForwardedHeaders.Add(allowlisted);
+        options.ForwardedHeaders.Add("X-Real-IP");
+        var invoker = WithIncomingPeer(new HttpClient(handler), options, "203.0.113.7",
+            ("X-Forwarded-For", "198.51.100.1"), ("X-Real-IP", "198.51.100.1"));
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.True(handler.Last!.Headers.TryGetValues("X-Forwarded-For", out var xff));
+        Assert.Equal("198.51.100.1, 203.0.113.7", Assert.Single(xff!));
+        Assert.True(handler.Last!.Headers.TryGetValues("X-Real-IP", out var realIp));
+        Assert.Equal("198.51.100.1", Assert.Single(realIp!));
+    }
+
+    [Fact]
+    public async Task Allowlisted_x_forwarded_for_is_still_copied_verbatim_when_ForwardClientAddress_is_off()
+    {
+        var handler = new CapturingHandler();
+        var options = new McpEndpointsOptions();
+        options.ForwardedHeaders.Add("X-Forwarded-For");
+        var invoker = WithIncomingPeer(new HttpClient(handler), options, "203.0.113.7",
+            ("X-Forwarded-For", "198.51.100.1"));
+
+        await invoker.InvokeAsync("GET", "orders/1", null, null, CancellationToken.None);
+
+        Assert.Equal("198.51.100.1", Header(handler.Last!, "X-Forwarded-For"));
+    }
 }

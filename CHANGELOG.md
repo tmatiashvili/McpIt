@@ -21,6 +21,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
 - **`MCPGEN007` (info)** when a POST/PUT/PATCH tool sends no request body, pointing at
   `[McpToolBody]` in case the action reads `Request.Body` itself. Info severity, so it does not
   break builds with `TreatWarningsAsErrors`; many such endpoints legitimately take no body.
+- **`McpEndpointsOptions.ForwardClientAddress`: the MCP caller's IP reaches your endpoints**
+  ([#10](https://github.com/tmatiashvili/McpIt/issues/10)). The loopback call arrives from
+  `127.0.0.1`, so per-IP rate limiters, IP allow/block lists and audit logs saw every MCP caller
+  as localhost, and limiters that exempt loopback let MCP callers bypass brute-force protection.
+  With `ForwardClientAddress = true`, McpIt appends the MCP request's
+  `Connection.RemoteIpAddress` to `X-Forwarded-For` (after any incoming chain) and passes
+  `X-Real-IP` through; `app.UseForwardedHeaders()` then restores the caller as `RemoteIpAddress`
+  (loopback is a trusted proxy by default). McpIt does not decide what to trust; that stays with
+  `ForwardedHeadersMiddleware`. Off by default; no `BaseAddress` required, since no credentials
+  are sent. `X-Forwarded-For`/`X-Real-IP` in `ForwardedHeaders` are not duplicated. The README's
+  Authentication section now documents the loopback client IP and `[AllowAnonymous]` tools.
 
 ### Fixed
 

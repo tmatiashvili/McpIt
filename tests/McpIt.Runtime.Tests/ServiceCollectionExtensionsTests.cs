@@ -53,4 +53,14 @@ public class ServiceCollectionExtensionsTests
         using var provider = services.BuildServiceProvider();
         Assert.NotNull(provider.GetService<IMcpEndpointInvoker>());
     }
+
+    [Fact]
+    public void AddMcpEndpoints_allows_ForwardClientAddress_without_base_address()
+    {
+        // Only the caller's own address is sent (no credentials), so no pinned host is required.
+        var services = new ServiceCollection();
+        services.AddMcpEndpoints(o => o.ForwardClientAddress = true);
+        using var provider = services.BuildServiceProvider();
+        Assert.NotNull(provider.GetService<IMcpEndpointInvoker>());
+    }
 }

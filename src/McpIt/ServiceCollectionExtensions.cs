@@ -16,7 +16,8 @@ public static class ServiceCollectionExtensions
     /// auto-detection (e.g. behind a proxy). Use <see cref="McpEndpointsOptions.ForwardAuthorization"/>
     /// or <see cref="McpEndpointsOptions.ForwardedHeaders"/> to forward credentials to protected
     /// endpoints; either of those requires an explicit <see cref="McpEndpointsOptions.BaseAddress"/>
-    /// or this method throws. Set <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> to
+    /// or this method throws. <see cref="McpEndpointsOptions.ForwardClientAddress"/> sends no
+    /// credentials and does not require one. Set <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> to
     /// surface non-2xx responses as <see cref="McpEndpointInvocationException"/>.
     /// </param>
     /// <exception cref="InvalidOperationException">
@@ -32,6 +33,8 @@ public static class ServiceCollectionExtensions
         // Security guard: forwarding credentials to an auto-detected host is unsafe, because the host
         // is derived from the incoming request's client-controlled Host header. Require a pinned
         // BaseAddress so forwarded headers only ever reach a host the app explicitly trusts.
+        // ForwardClientAddress is deliberately exempt: it sends only the caller's own address (and the
+        // proxy chain it arrived with), never credentials.
         if ((options.ForwardAuthorization || options.ForwardedHeaders.Count > 0) && options.BaseAddress is null)
             throw new InvalidOperationException(
                 "McpIt: forwarding request headers (ForwardAuthorization / ForwardedHeaders) requires an " +

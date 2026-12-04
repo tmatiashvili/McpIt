@@ -38,6 +38,40 @@ public sealed class McpEndpointsOptions
         new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// When <c>true</c>, each loopback call carries the MCP caller's network address, so per-IP rate
+    /// limiters, IP allow/block lists and audit logs in the app see the real caller instead of
+    /// <c>127.0.0.1</c>/<c>::1</c>.
+    /// <para>
+    /// McpIt appends the incoming MCP request's <c>HttpContext.Connection.RemoteIpAddress</c> (the peer
+    /// it actually observed) to the <c>X-Forwarded-For</c> chain using standard semantics: the incoming
+    /// chain, if any, followed by <c>", "</c> and the peer address. An incoming <c>X-Real-IP</c> header is
+    /// passed through unchanged. McpIt never decides which of these values to trust: the incoming chain
+    /// and <c>X-Real-IP</c> are client-supplied and are forwarded as-is, exactly as a reverse proxy would.
+    /// Trust stays with the app's <c>ForwardedHeadersMiddleware</c>
+    /// (<c>app.UseForwardedHeaders(...)</c> with <c>ForwardedHeaders = ForwardedHeaders.XForwardedFor</c>),
+    /// which only honours the header when the immediate peer is a known proxy. The loopback request comes
+    /// from <c>127.0.0.1</c> or <c>::1</c>, which <c>ForwardedHeadersOptions</c> trusts by default
+    /// (<c>KnownProxies</c>/<c>KnownNetworks</c>); keep loopback trusted if you replace those lists.
+    /// </para>
+    /// <para>
+    /// When the MCP request itself already passed through <c>UseForwardedHeaders</c>,
+    /// <c>RemoteIpAddress</c> is the client address that middleware resolved, so the loopback resolves
+    /// to the same client with the default <c>ForwardLimit</c> of 1. IPv4-mapped IPv6 addresses are
+    /// written as IPv4. Nothing is added when there is no active HttpContext (the tool was invoked
+    /// outside an HTTP request) or the remote address is unknown.
+    /// </para>
+    /// <para>
+    /// Default <c>false</c>, so existing apps see no change. Unlike <see cref="ForwardAuthorization"/>
+    /// and <see cref="ForwardedHeaders"/>, this does not require <see cref="BaseAddress"/>: it sends no
+    /// credentials, only addresses describing the caller, and an auto-detected host is derived from the
+    /// caller's own <c>Host</c> header. When on, <c>X-Forwarded-For</c> and <c>X-Real-IP</c> in
+    /// <see cref="ForwardedHeaders"/> are handled by this option instead of copied verbatim, so the
+    /// chain is never duplicated.
+    /// </para>
+    /// </summary>
+    public bool ForwardClientAddress { get; set; }
+
+    /// <summary>
     /// When <c>true</c>, a loopback call that returns a non-2xx status throws
     /// <see cref="McpEndpointInvocationException"/> (carrying the status code and response body)
     /// instead of silently returning the error body as if it were a successful result.

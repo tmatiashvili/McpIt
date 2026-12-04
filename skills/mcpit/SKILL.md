@@ -130,6 +130,9 @@ Details in [references/attributes.md](references/attributes.md).
 - Never annotate every endpoint by default. Agree the tool list with the user.
 - Never enable `ForwardAuthorization` or `ForwardedHeaders` without setting `BaseAddress`
   (startup throws, by design, to stop credentials leaking to a spoofed `Host`).
+- If the app rate-limits or filters by client IP, or exposes `[AllowAnonymous]` actions as
+  tools, set `ForwardClientAddress = true` and `UseForwardedHeaders()`; otherwise every MCP
+  caller looks like `127.0.0.1`.
 - Keep the user's existing REST behavior unchanged. McpIt adds tools; it should not need edits
   to business logic.
 - Prefer precise descriptions over more tools. If two tools would confuse an agent, merge or

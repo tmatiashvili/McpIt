@@ -119,25 +119,72 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     /// <summary>
     /// Copies the configured allowlist of headers (plus <c>Authorization</c> when
     /// <see cref="McpEndpointsOptions.ForwardAuthorization"/> is set) from the in-flight MCP request
-    /// onto the loopback request, so protected endpoints still authenticate. No-op when there is no
-    /// active HttpContext or nothing is configured to forward.
+    /// onto the loopback request, so protected endpoints still authenticate, and adds the caller's
+    /// address when <see cref="McpEndpointsOptions.ForwardClientAddress"/> is set. No-op when there is
+    /// no active HttpContext or nothing is configured to forward.
     /// </summary>
     private void ForwardHeaders(HttpRequestMessage request)
     {
-        if (!_options.ForwardAuthorization && _options.ForwardedHeaders.Count == 0)
+        if (!_options.ForwardAuthorization && _options.ForwardedHeaders.Count == 0 && !_options.ForwardClientAddress)
             return;
 
-        var incoming = _httpContextAccessor.HttpContext?.Request.Headers;
-        if (incoming is null)
+        var context = _httpContextAccessor.HttpContext;
+        if (context is null)
             return;
 
+        var incoming = context.Request.Headers;
         foreach (var name in _options.ForwardedHeaders)
+        {
+            // ForwardClientAddress owns these two headers; copying them here as well would duplicate the chain.
+            if (_options.ForwardClientAddress && IsClientAddressHeader(name))
+                continue;
             CopyHeader(incoming, request, name);
+        }
 
         // ForwardAuthorization is shorthand for adding "Authorization" to the allowlist; skip it if the
         // allowlist already covers it (ForwardedHeaders is case-insensitive) so it is not forwarded twice.
         if (_options.ForwardAuthorization && !_options.ForwardedHeaders.Contains("Authorization"))
             CopyHeader(incoming, request, "Authorization");
+
+        if (_options.ForwardClientAddress)
+            ForwardClientAddress(context, request);
+    }
+
+    private const string XForwardedFor = "X-Forwarded-For";
+    private const string XRealIp = "X-Real-IP";
+
+    private static bool IsClientAddressHeader(string name) =>
+        string.Equals(name, XForwardedFor, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, XRealIp, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Appends the observed peer address of the MCP request to the incoming <c>X-Forwarded-For</c>
+    /// chain and passes <c>X-Real-IP</c> through. Trust decisions are left to the app's
+    /// <c>ForwardedHeadersMiddleware</c>; nothing is added when the remote address is unknown.
+    /// </summary>
+    private static void ForwardClientAddress(HttpContext context, HttpRequestMessage request)
+    {
+        var remote = context.Connection.RemoteIpAddress;
+        if (remote is null)
+            return;
+        if (remote.IsIPv4MappedToIPv6)
+            remote = remote.MapToIPv4();
+
+        var incoming = context.Request.Headers;
+        var chain = new List<string>();
+        if (incoming.TryGetValue(XForwardedFor, out var existing))
+        {
+            foreach (var value in existing)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                    chain.Add(value!.Trim());
+            }
+        }
+        chain.Add(remote.ToString());
+
+        request.Headers.TryAddWithoutValidation(XForwardedFor, string.Join(", ", chain));
+
+        CopyHeader(incoming, request, XRealIp);
     }
 
     private static void CopyHeader(IHeaderDictionary incoming, HttpRequestMessage request, string name)

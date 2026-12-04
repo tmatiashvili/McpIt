@@ -76,7 +76,7 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 | Safety annotations | Set by hand | Derived from the HTTP verb; destructive endpoints need `AllowDestructive = true` |
 | Execution | Your tool method's code | Loopback HTTP call into your endpoint (full pipeline) |
 | Response shaping | Your code | `[McpToolOutput(Fields, MaxItems, MaxLength)]` |
-| Auth to protected endpoints | Your code | `ForwardAuthorization`, `ForwardedHeaders`, `RequiredScope` |
+| Auth to protected endpoints | Your code | `ForwardAuthorization`, `ForwardedHeaders`, `ForwardClientAddress`, `RequiredScope` |
 | Tool-surface hash | Not provided | `McpItManifest.AggregateHash`, `MapMcpManifest` |
 | Prompts, resources, sampling | Yes | Not generated; use the SDK directly in the same app |
 | Non-HTTP tools (stdio, local processes) | Yes | Not the target use case |

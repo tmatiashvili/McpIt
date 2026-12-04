@@ -22,6 +22,29 @@ builder.Services.AddMcpEndpoints(options =>
 - For service-to-service credentials that do not depend on the caller, register a
   `DelegatingHandler` on the typed `IMcpEndpointInvoker` HttpClient instead of forwarding.
 
+## Client IP for rate limits and IP rules
+
+The loopback request comes from `127.0.0.1`/`::1`, so per-IP rate limiters, IP allow/block lists
+and audit logs see every MCP caller as localhost (and limiters that exempt loopback stop
+throttling them). Turn on `ForwardClientAddress` (1.6.0+) and let the app trust loopback as a proxy:
+
+```csharp
+builder.Services.AddMcpEndpoints(o => o.ForwardClientAddress = true);
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor); // loopback is a KnownProxy by default
+app.UseForwardedHeaders();                                 // before rate limiting / auth / logging
+```
+
+- Appends the MCP request's `Connection.RemoteIpAddress` to `X-Forwarded-For`
+  (`<incoming chain>, <remote ip>`) and passes `X-Real-IP` through. Trust stays with
+  `ForwardedHeadersMiddleware` (`KnownProxies`/`KnownNetworks`); keep loopback in them if you
+  replace the defaults.
+- Off by default. Does not require `BaseAddress` (no credentials are sent). Supersedes
+  `X-Forwarded-For`/`X-Real-IP` in `ForwardedHeaders`, so values are not duplicated.
+- No HttpContext or unknown remote address: nothing is added.
+- Exposing `[AllowAnonymous]` actions (login, password reset) as tools: enable it first, or
+  their IP throttling does not apply to MCP callers.
+
 ## Make failures visible to the agent
 
 ```csharp

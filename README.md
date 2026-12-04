@@ -194,6 +194,24 @@ builder.Services.AddMcpEndpoints(options =>
 
 **Forwarding requires an explicit `BaseAddress`.** Without forwarding, McpIt auto-detects the loopback host from the incoming request. That host comes from the client-controlled `Host` header, so forwarding credentials to an auto-detected host could leak them to a spoofed host. To prevent that, enabling `ForwardAuthorization` or `ForwardedHeaders` without setting `BaseAddress` throws at startup. Pin `BaseAddress` to the host you trust.
 
+### Client IP, rate limits and IP rules
+
+The loopback call comes from `127.0.0.1` (or `::1`), so by default every MCP caller looks like localhost to your endpoints. Per-IP rate limiters (`Microsoft.AspNetCore.RateLimiting` partitioned by IP, AspNetCoreRateLimit, login or password-reset throttles), IP allow/block lists and audit logs then see one local client, and a limiter that exempts loopback or private addresses lets MCP callers skip brute-force protection entirely. Carry the caller's address on the loopback call:
+
+```csharp
+builder.Services.AddMcpEndpoints(o => o.ForwardClientAddress = true);
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor);   // loopback is a known proxy by default
+
+app.UseForwardedHeaders();   // before rate limiting, auth and logging
+```
+
+`ForwardClientAddress` appends the MCP request's `HttpContext.Connection.RemoteIpAddress` to the `X-Forwarded-For` chain (`<incoming chain>, <remote ip>`) and passes an incoming `X-Real-IP` through. McpIt only appends the peer address it observed; it never decides which client-supplied values to trust. That stays with `ForwardedHeadersMiddleware`, which honours `X-Forwarded-For` only when the immediate peer is in `KnownProxies`/`KnownNetworks`. Those trust `127.0.0.1` and `::1` by default; if you replace them, keep loopback in the list or the loopback call's header is ignored. When the MCP request already went through `UseForwardedHeaders` (your app sits behind a proxy), `RemoteIpAddress` is the client that middleware resolved, so the loopback resolves to the same client with the default `ForwardLimit` of 1. Nothing is added when there is no HttpContext or the remote address is unknown.
+
+It is off by default, so existing apps are unchanged. It does not require `BaseAddress`, because it sends no credentials, only addresses that describe the caller. With it on, `X-Forwarded-For` and `X-Real-IP` in `ForwardedHeaders` are handled by `ForwardClientAddress` rather than copied verbatim, so the chain is never duplicated. Before 1.6.0 the only workaround was `ForwardedHeaders.Add("X-Forwarded-For")`, which copies the chain but drops the MCP caller's own address unless a proxy in front already set it.
+
+**`[McpTool]` on `[AllowAnonymous]` actions.** An anonymous endpoint exposed as a tool (login, sign-up, password reset) is reachable by any MCP client. Its IP-based throttling only works with `ForwardClientAddress` (or an equivalent), so turn it on before exposing such actions, or keep them out of the tool surface.
+
 By default a non-2xx response from your endpoint is returned to the agent as-is, which can surface a 401 page as if it were a successful result. Turn that into a real error:
 
 ```csharp

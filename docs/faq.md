@@ -232,6 +232,21 @@ app.MapMcpDiscovery(McpItToolCatalog.Tools, o => o.ServerName = "com.example/ord
 
 `McpItToolCatalog` is `internal`, one per assembly with tools, so this works when the `[McpTool]` endpoints are in the same project as `Program.cs`; for tools in a class library, expose `McpItToolCatalog.Tools` from that library through a public static property and pass that in. Info diagnostics `MCPGEN004` (description has fewer than four words or only repeats the tool's name or title) and `MCPGEN005` (parameter without description) flag weak descriptions. See the README section "Help agents find the right tool (1.5.0)".
 
+### `search_tools` is registered, but `tools/list` still returns every tool. How do I make it smaller?
+
+That is the default (`ToolSearchMode.ListAll`): `search_tools` is added next to your tools. For a large API, switch to search-only mode (unreleased):
+
+```csharp
+.WithToolSearch(McpItToolCatalog.Tools, o =>
+{
+    o.Mode = ToolSearchMode.SearchOnly;
+    o.AlwaysListed.Add("getProfile");   // optional: catalog tools to keep listed
+    o.EnableCallTool = true;            // optional: call_tool(name, arguments)
+});
+```
+
+`tools/list` then returns `search_tools`, `call_tool` when enabled, the pinned tools and any tool outside the catalog. Search results include each tool's `inputSchema`, and `tools/call` accepts every tool by name, listed or not. Enable `call_tool` for clients that refuse to call a tool they did not see in `tools/list`; it dispatches through the server's own `tools/call` pipeline, so request filters, scope gates and tracing still apply.
+
 
 ---
 

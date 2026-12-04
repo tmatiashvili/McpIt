@@ -3,6 +3,33 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Search-only tool search mode: `tools/list` stops returning every tool**
+  ([#21](https://github.com/tmatiashvili/McpIt/issues/21)). `search_tools` was added next to
+  every tool, so a large API (~150 tools, ~45k tokens of `tools/list`) saved nothing.
+  `.WithToolSearch(McpItToolCatalog.Tools, o => o.Mode = ToolSearchMode.SearchOnly)` makes
+  `tools/list` return only `search_tools`, the catalog tools named in
+  `McpToolSearchOptions.AlwaysListed`, and tools outside the catalog. Search results then include
+  each tool's full `inputSchema`, and `tools/call` still accepts every tool by name. The default,
+  `ToolSearchMode.ListAll`, keeps today's behavior. Hiding is a `tools/list` request filter;
+  hidden tools stay registered. The dynamic `notifications/tools/list_changed` variant is not
+  implemented.
+- **Optional `call_tool(name, arguments)` meta-tool**
+  ([#21](https://github.com/tmatiashvili/McpIt/issues/21)), for clients that only call tools
+  they saw in `tools/list`. Enable it with `McpToolSearchOptions.EnableCallTool` (rename with
+  `CallToolName`). A request filter placed first in the server's `tools/call` pipeline rewrites
+  the call into one for the named tool, so other request filters, `RequiredScope` gates, tracing
+  and logging see the real tool. `arguments` may also arrive as a JSON string.
+- **Tools without a description rank on their verb, route and parameter names**
+  ([#21](https://github.com/tmatiashvili/McpIt/issues/21)). The ranker builds text from the HTTP
+  verb ("find", "show" for GET; "remove" for DELETE; ...), route segments and parameter names
+  (split on camelCase and kebab-case) and indexes it at description weight. It is used for
+  ranking only; clients still see no description. "find a booking by its number" can now find a
+  description-less `searchReservations` with a `reservationNumber` parameter.
+
 ## [1.6.1] - 2026-12-04
 
 ### Added

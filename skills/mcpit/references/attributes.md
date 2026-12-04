@@ -16,9 +16,9 @@ exposes nothing by itself.
 | `Category` | 1.5.0+. Grouping for search and discovery. Class-level value is the default. |
 | `Keywords` | 1.5.0+. Synonyms an agent or user might use, e.g. `new[] { "purchase", "checkout" }`. |
 | `Priority` | 1.5.0+. Tie-break in `search_tools` ranking. Negative values demote. |
-| `StructuredOutput` | Unreleased. Default `true`: a typed result lists `outputSchema` and returns `structuredContent` (see below). Set `false` for endpoints whose answers vary in shape. Class-level value is the default. |
+| `StructuredOutput` | 1.7.0+. Default `true`: a typed result lists `outputSchema` and returns `structuredContent` (see below). Set `false` for endpoints whose answers vary in shape. Class-level value is the default. |
 
-### Output schema and structured content (unreleased)
+### Output schema and structured content (1.7.0+)
 
 The tool lists the endpoint's success type `T` as its `outputSchema` and returns a 2xx JSON
 answer as `structuredContent` next to the text block, when `T` comes from:

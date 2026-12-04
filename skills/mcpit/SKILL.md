@@ -92,7 +92,7 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
    ```
 
    Typed results (`Task<Order>`, `ActionResult<Order>`, `[ProducesResponseType(typeof(Order), 200)]`)
-   give the tool an `outputSchema` and return the JSON as `structuredContent` too (unreleased).
+   give the tool an `outputSchema` and return the JSON as `structuredContent` too (1.7.0+).
    Shaping turns that off; so does `[McpTool(StructuredOutput = false)]`, for endpoints whose
    answers vary in shape.
 
@@ -132,7 +132,7 @@ When an API exposes more than a dozen or so tools, help the agent find the right
 - For large APIs (roughly 50+ tools), stop `tools/list` from returning every tool:
   `.WithToolSearch(McpItToolCatalog.Tools, o => { o.Mode = ToolSearchMode.SearchOnly; o.AlwaysListed.Add("getProfile"); o.EnableCallTool = true; })`.
   `tools/list` then shows only `search_tools`, `call_tool`, pinned and non-catalog tools; search
-  results carry each tool's `inputSchema`, and every tool stays callable by name (unreleased).
+  results carry each tool's `inputSchema`, and every tool stays callable by name (1.7.0+).
 - Serve discovery documents (`/llms.txt`, MCP Server Card, `/.well-known/ai-catalog.json`) with
   `app.MapMcpDiscovery(McpItToolCatalog.Tools, o => { o.ServerName = "com.example/orders"; ... })`.
 

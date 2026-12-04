@@ -691,8 +691,6 @@ app.MapMcpManifest(McpIt.Generated.McpItManifest.Json, "/api/tool-manifest");
 
 ## Help agents find the right tool (1.5.0)
 
-> **Unreleased.** These APIs ship in McpIt 1.5.0. The current NuGet release is 1.4.0.
-
 Agents pick tools by reading names and descriptions. When an API exposes many tools, or a user's wording differs from your endpoint names, the agent can miss the right one. 1.5.0 adds discovery metadata and an offline search tool.
 
 **Tag tools with a category, keywords and a priority:**
@@ -724,7 +722,7 @@ builder.Services.AddMcpServer()
 
 A tool without a description is ranked on words taken from its HTTP verb, route segments and parameter names (`reservationNumber` counts as "reservation" and "number"; DELETE adds "delete" and "remove"). That text is used for ranking only and never shown to clients. Matching stays lexical: add `Keywords` for true synonyms such as "booking" for a reservations endpoint.
 
-**Search-only mode for large APIs (unreleased).** By default `tools/list` still returns every tool, so `search_tools` saves no tokens: ~150 tools can cost ~45k tokens before the first call. In search-only mode `tools/list` returns only `search_tools`, the tools you pin, and any tool that is not in the catalog (hand-written tools, for example). Each `search_tools` result then carries the tool's full `inputSchema`, and `tools/call` keeps accepting every tool by name:
+**Search-only mode for large APIs (1.7.0+).** By default `tools/list` still returns every tool, so `search_tools` saves no tokens: ~150 tools can cost ~45k tokens before the first call. In search-only mode `tools/list` returns only `search_tools`, the tools you pin, and any tool that is not in the catalog (hand-written tools, for example). Each `search_tools` result then carries the tool's full `inputSchema`, and `tools/call` keeps accepting every tool by name:
 
 ```csharp
 builder.Services.AddMcpServer()

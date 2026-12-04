@@ -1,6 +1,6 @@
 # McpIt FAQ
 
-Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.4.0 (current NuGet release) unless marked otherwise.
+Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.7.0 (current NuGet release) unless marked otherwise.
 
 - Package: [`McpIt` on NuGet](https://www.nuget.org/packages/McpIt)
 - Source: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
@@ -186,7 +186,7 @@ Serve the generated manifest with `app.MapMcpManifest(McpIt.Generated.McpItManif
 
 ### Do tools declare an output schema and return structured content?
 
-Yes, when McpIt can tell the endpoint's success type (unreleased): `Task<Order>`, `ActionResult<Order>`, `Ok<Order>` / `Results<Ok<Order>, NotFound>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult` / `IResult`. The tool lists `Order` as its `outputSchema`, and a 2xx JSON answer comes back as `structuredContent` plus the same JSON as text. A collection is wrapped as `{"result": [...]}`, since structured content must be an object. Strings, primitives, files, dictionaries and untyped `IActionResult` actions get no schema. Opt out with `[McpTool(StructuredOutput = false)]`. The manifest hash does not cover the output schema. See the README's [Output schema and structured content](../README.md#output-schema-and-structured-content).
+Yes, when McpIt can tell the endpoint's success type (1.7.0+): `Task<Order>`, `ActionResult<Order>`, `Ok<Order>` / `Results<Ok<Order>, NotFound>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult` / `IResult`. The tool lists `Order` as its `outputSchema`, and a 2xx JSON answer comes back as `structuredContent` plus the same JSON as text. A collection is wrapped as `{"result": [...]}`, since structured content must be an object. Strings, primitives, files, dictionaries and untyped `IActionResult` actions get no schema. Opt out with `[McpTool(StructuredOutput = false)]`. The manifest hash does not cover the output schema. See the README's [Output schema and structured content](../README.md#output-schema-and-structured-content).
 
 ### How do I measure how many tokens my tool definitions cost?
 
@@ -245,7 +245,7 @@ app.MapMcpDiscovery(McpItToolCatalog.Tools, o => o.ServerName = "com.example/ord
 
 ### `search_tools` is registered, but `tools/list` still returns every tool. How do I make it smaller?
 
-That is the default (`ToolSearchMode.ListAll`): `search_tools` is added next to your tools. For a large API, switch to search-only mode (unreleased):
+That is the default (`ToolSearchMode.ListAll`): `search_tools` is added next to your tools. For a large API, switch to search-only mode (1.7.0+):
 
 ```csharp
 .WithToolSearch(McpItToolCatalog.Tools, o =>

@@ -2,7 +2,8 @@ using McpIt;
 
 namespace McpIt.Runtime.Tests;
 
-// QueryStringBuilder.Pair formats one member of a flattened [FromQuery] object (#15).
+// QueryStringBuilder.Pair formats one simple query parameter (#25) or one member of a flattened
+// [FromQuery] object (#15).
 public class QueryStringPairTests
 {
     [Fact]
@@ -19,6 +20,15 @@ public class QueryStringPairTests
     [Fact]
     public void Strings_are_not_treated_as_collections() =>
         Assert.Equal("q=x%26y", QueryStringBuilder.Pair("q", "x&y"));
+
+    // MVC's ByteArrayModelBinder reads one base64 value; a char[] binds like any other array (#25).
+    [Fact]
+    public void Byte_array_is_one_base64_value_and_char_array_repeats_the_key()
+    {
+        Assert.Equal("h=AQL%2F", QueryStringBuilder.Pair("h", new byte[] { 1, 2, 255 }));
+        Assert.Equal("h=", QueryStringBuilder.Pair("h", Array.Empty<byte>()));
+        Assert.Equal("c=a&c=%2C", QueryStringBuilder.Pair("c", new[] { 'a', ',' }));
+    }
 
     [Fact]
     public void Values_use_invariant_formats()

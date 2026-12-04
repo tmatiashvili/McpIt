@@ -23,6 +23,35 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   When it cuts off a tool with a longer limit, its error now says so. `TimeoutSeconds` is not part
   of the manifest hash.
 
+### Fixed
+
+- **Top-level collection query parameters are sent as repeated keys, not as the type name**
+  ([#25](https://github.com/tmatiashvili/McpIt/issues/25)). A tool for
+  `ByIds([FromQuery] int[] ids)` called with `{"ids":[1,2]}` sent `?ids=System.Int32%5B%5D`, so
+  the endpoint bound nothing. Simple query parameters now go through
+  `QueryStringBuilder.Pair`, as members of a flattened `[FromQuery]` object already did:
+  collections (`T[]`, `List<T>`, `IEnumerable<T>` of a simple `T`) repeat the key per item
+  (`ids=1&ids=2`) and skip null items, an empty collection sends nothing, booleans are sent as
+  `true`/`false` instead of `True`/`False`, and `DateTime`/`DateTimeOffset` use the round-trip
+  `O` format instead of the current-culture `ToString`. Strings stay one value, and a `byte[]` is
+  now sent as one base64 value, which is what MVC's byte-array binder reads (also for `byte[]`
+  members of flattened objects, which were sent as one key per byte). The `[FromQuery(Name)]`
+  wire name and the "left out when null or at the declared default" rule (#16) are unchanged.
+  Which parameters are query parameters is unchanged: put `[FromQuery]` on a collection parameter
+  of an `[ApiController]` action, since without it ASP.NET Core expects the collection in the
+  request body.
+- **`benchmarks/aot-publish-smoke.sh` can pass again, and CI runs it**
+  ([#26](https://github.com/tmatiashvili/McpIt/issues/26)). The script passed
+  `-p:PublishAot=true` on the command line, a global property that also reached the netstandard2.0
+  projects `McpIt.AotCheck` references, so every run failed with `NETSDK1207` before anything was
+  compiled. `PublishAot` is now set in `McpIt.AotCheck.csproj`, only when the project is published,
+  so `dotnet build McpIt.slnx` is unchanged. The script also deletes the previous ILC output
+  before publishing (a failed ILC run left an object file that made the next run skip native
+  compilation and pass), still scans the output when the publish fails, matches McpIt-origin
+  diagnostics by source path, member and assembly name instead of any line containing "McpIt"
+  (every MSBuild line ends with the project path), and covers all `IL2xxx`/`IL3xxx` codes. A new
+  `aot-smoke` CI job runs it on ubuntu-latest; it does not gate the NuGet publish.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

@@ -78,9 +78,11 @@ A clean build (exit code 0, no `IL2026`/`IL3050` errors) confirms the exercised 
 
 ## benchmarks/aot-publish-smoke.sh
 
-A CI-oriented bash script that performs a full `dotnet publish -p:PublishAot=true` of `McpIt.AotCheck` and fails if any McpIt-origin `IL2026`/`IL3050`/`IL30xx` warning appears in the output.
+A CI-oriented bash script that runs a full native AOT `dotnet publish` of `McpIt.AotCheck` and fails if the publish fails or if any McpIt-origin trim/AOT diagnostic (`IL2xxx`/`IL3xxx`, from the Roslyn analyzers or from the ILC compiler) appears in the output. Unlike the analyzer-only build above, this runs the ILC trimmer over the whole reachable program, so it also catches reflection use that the analyzers do not see (for example a call hidden behind `#pragma warning disable IL2026`).
 
-This script requires the native AOT toolchain (clang/LLVM on Linux, Xcode Command Line Tools on macOS). It is not expected to run on developer machines that lack the toolchain; its purpose is to document and enforce the CI gate.
+`PublishAot` is set in `McpIt.AotCheck.csproj`, only when the project is published (`$(_IsPublishing)`), so `dotnet build McpIt.slnx` does not restore the ILCompiler package. The script does not pass `-p:PublishAot=true`: a command-line property is global and also reaches the netstandard2.0 projects `McpIt.AotCheck` references, which fail with `NETSDK1207` ([#26](https://github.com/tmatiashvili/McpIt/issues/26)). The script deletes the previous ILC output first, because a failed ILC run leaves an object file that would make the next incremental publish skip native compilation and pass.
+
+This script requires the native AOT toolchain (`clang` and `zlib1g-dev` on Linux, Xcode Command Line Tools on macOS). A full publish takes about a minute on a cold cache. CI runs it in the `aot-smoke` job on ubuntu-latest; that job does not gate the NuGet publish.
 
 Usage (from the repository root):
 

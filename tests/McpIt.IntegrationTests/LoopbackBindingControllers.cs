@@ -109,14 +109,14 @@ public class BindingUploadsController : ControllerBase
     /// <param name="file">The file.</param>
     /// <param name="note">A form field next to the file.</param>
     [HttpPost("binding/uploads/{folder}")]
-    [McpTool(Name = "binding_uploadFile")]
+    [McpTool(Name = "binding_uploadFile", AllowDestructive = true)]
     public async Task<string> UploadFile(string folder, Microsoft.AspNetCore.Http.IFormFile file, [FromForm] string? note) =>
         $"folder={folder};note={note ?? "-"};form={Request.HasFormContentType};file={await Describe(file)}";
 
     /// <summary>Stores several files.</summary>
     /// <param name="files">The files.</param>
     [HttpPost("binding/uploads/batch")]
-    [McpTool(Name = "binding_uploadFiles")]
+    [McpTool(Name = "binding_uploadFiles", AllowDestructive = true)]
     public async Task<string> UploadFiles(Microsoft.AspNetCore.Http.IFormFileCollection files)
     {
         var parts = new List<string>();

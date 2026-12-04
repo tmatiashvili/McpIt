@@ -24,7 +24,8 @@ builder.Services.AddMcpServer()
 // publishable: generated tools still call an invoker overload marked RequiresUnreferencedCode.
 builder.Services.AddMcpEndpoints(o =>
 {
-    o.SerializerOptions = new System.Text.Json.JsonSerializerOptions
+    // Start from JsonSerializerDefaults.Web so bodies keep the camelCase names the tool schema shows.
+    o.SerializerOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
     {
         TypeInfoResolver = SampleApi.SampleJsonContext.Default
     };

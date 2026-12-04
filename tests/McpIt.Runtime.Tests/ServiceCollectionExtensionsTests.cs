@@ -26,6 +26,17 @@ public class ServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddMcpEndpoints_accepts_SerializerOptions_without_a_TypeInfoResolver_when_reflection_is_enabled()
+    {
+        // #12: options without a resolver are valid; bodies fall back to reflection-based metadata.
+        var services = new ServiceCollection();
+        services.AddMcpEndpoints(o =>
+            o.SerializerOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        using var provider = services.BuildServiceProvider();
+        Assert.NotNull(provider.GetService<IMcpEndpointInvoker>());
+    }
+
+    [Fact]
     public void AddMcpEndpoints_throws_when_forwarding_authorization_without_base_address()
     {
         var services = new ServiceCollection();

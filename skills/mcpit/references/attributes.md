@@ -10,7 +10,7 @@ exposes nothing by itself.
 |---|---|
 | `Name` | Tool name. Default: camelCase method name, minus a trailing `Async` on `Task`/`ValueTask` returns (kept if that would collide with another tool). Inline lambdas default to `{verb}_{route}`, e.g. `get_ping_name`. An explicit name disables the API-version suffix. |
 | `Title` | Display title clients may show. Default: method name in title case, `Async` suffix dropped as for `Name` (empty for lambdas). |
-| `AllowDestructive` | Required acknowledgement for POST/PUT/PATCH/DELETE; otherwise `MCPGEN002`. |
+| `AllowDestructive` | Required acknowledgement for POST/PUT/PATCH/DELETE; otherwise `MCPGEN002`. A timed-out or retried call can still commit, so make slow writes idempotent and set `McpEndpointsOptions.Timeout` above their duration. |
 | `RequiredScope` | OAuth scope the caller must have, checked before the loopback call. |
 | `NamePrefix` | Class-level prefix applied to the names of its actions' tools. |
 | `Category` | 1.5.0+. Grouping for search and discovery. Class-level value is the default. |

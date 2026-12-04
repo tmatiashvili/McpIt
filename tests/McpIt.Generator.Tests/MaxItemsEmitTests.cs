@@ -29,10 +29,10 @@ public class MaxItemsEmitTests
         var result = GeneratorTestHarness.Run(src);
         var generated = result.AllGeneratedSource;
 
-        Assert.Contains("async global::System.Threading.Tasks.Task<string>", generated);
-        Assert.Contains("global::McpIt.OutputShaper.Shape", generated);
-        // MaxItems = 10 as fourth arg, no MaxLength so null, no Fields so null
-        Assert.Contains("Shape(__r, null, null, 10)", generated);
+        // Shaping is applied by the invoker to successful text answers (#17, #18).
+        Assert.Contains("public static global::System.Threading.Tasks.Task<global::ModelContextProtocol.Protocol.CallToolResult> Invoke", generated);
+        // MaxItems = 10 as third arg, no MaxLength so null, no Fields so null
+        Assert.Contains("new global::McpIt.McpToolOutputShape(null, null, 10)", generated);
     }
 
     [Fact]
@@ -49,11 +49,7 @@ public class MaxItemsEmitTests
         var result = GeneratorTestHarness.Run(src);
         var generated = result.AllGeneratedSource;
 
-        Assert.Contains("OutputShaper.Shape", generated);
-        Assert.Contains("200", generated);
-        Assert.Contains("\"id\"", generated);
-        Assert.Contains("\"name\"", generated);
-        Assert.Contains(", 5)", generated);
+        Assert.Contains("new global::McpIt.McpToolOutputShape(200, new string[] { \"id\", \"name\" }, 5)", generated);
     }
 
     [Fact]
@@ -71,8 +67,9 @@ public class MaxItemsEmitTests
         var result = GeneratorTestHarness.Run(src);
         var generated = result.AllGeneratedSource;
 
-        Assert.DoesNotContain("OutputShaper", generated);
-        Assert.DoesNotContain("async global::System.Threading.Tasks.Task<string>", generated);
+        Assert.DoesNotContain("McpToolOutputShape", generated);
+        Assert.Contains("cancellationToken = default", generated);
+        Assert.Contains("(global::System.Type?)null, null, cancellationToken)", generated);
     }
 
     [Fact]
@@ -95,10 +92,9 @@ public class MaxItemsEmitTests
     }
 
     [Fact]
-    public void Existing_shaping_call_now_uses_four_arg_overload()
+    public void MaxLength_only_passes_null_fields_and_items()
     {
-        // Previously the emitter called the 3-arg Shape; after A2 it always calls the 4-arg
-        // overload. A MaxLength-only attribute should still pass null as the fourth arg.
+        // A MaxLength-only attribute passes null for Fields and MaxItems.
         var src = Wrap("""
             /// <summary>Gets an item.</summary>
             [HttpGet("{id}")]
@@ -110,6 +106,6 @@ public class MaxItemsEmitTests
         var result = GeneratorTestHarness.Run(src);
         var generated = result.AllGeneratedSource;
 
-        Assert.Contains("Shape(__r, 100, null, null)", generated);
+        Assert.Contains("new global::McpIt.McpToolOutputShape(100, null, null)", generated);
     }
 }

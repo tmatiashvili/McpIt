@@ -8,6 +8,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 
 namespace McpIt;
 
@@ -28,13 +30,95 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     }
 
     /// <inheritdoc/>
-    public Task<string> InvokeAsync(
+    /// <remarks>
+    /// Returns the response body as text, whatever its status or content type, unless
+    /// <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> is on. Generated tools use
+    /// <see cref="InvokeToolAsync"/> instead, which reports failures and binary content properly.
+    /// </remarks>
+    public async Task<string> InvokeAsync(
         string httpMethod,
         string relativePath,
         string? queryString,
         string? jsonBody,
         CancellationToken cancellationToken = default)
-        => SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, cancellationToken);
+    {
+        var response = await SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, alwaysText: true, cancellationToken)
+            .ConfigureAwait(false);
+        ThrowIfConfigured(response);
+        return response.Text ?? string.Empty;
+    }
+
+    /// <summary>
+    /// Calls the endpoint and returns its answer (status, content type, body) without interpreting
+    /// it. <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> does not apply.
+    /// </summary>
+    public Task<McpEndpointResponse> SendAsync(
+        string httpMethod,
+        string relativePath,
+        string? queryString,
+        string? jsonBody,
+        CancellationToken cancellationToken = default)
+        => SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, alwaysText: false, cancellationToken);
+
+    /// <summary>
+    /// Serializes <paramref name="body"/> like the object-body <c>InvokeAsync</c> overload, calls the
+    /// endpoint and returns its answer without interpreting it.
+    /// </summary>
+    [RequiresUnreferencedCode(
+        "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
+        "McpEndpointsOptions.SerializerOptions has no TypeInfoResolver. Set SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free code path.")]
+    [RequiresDynamicCode(
+        "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
+        "McpEndpointsOptions.SerializerOptions has no TypeInfoResolver. Set SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free code path.")]
+    public Task<McpEndpointResponse> SendAsync(
+        string httpMethod,
+        string relativePath,
+        string? queryString,
+        object? body,
+        Type? bodyType,
+        CancellationToken cancellationToken = default)
+        => SendAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// A 2xx answer becomes a successful result, shaped by <paramref name="output"/>. A non-2xx answer
+    /// becomes an error result (<c>isError: true</c>) whose text follows
+    /// <see cref="McpEndpointsOptions.ErrorDetail"/>, or throws <see cref="McpEndpointInvocationException"/>
+    /// when <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> is on. See
+    /// <see cref="McpToolResults.Create"/>.
+    /// </remarks>
+    [RequiresUnreferencedCode(
+        "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
+        "McpEndpointsOptions.SerializerOptions has no TypeInfoResolver. Set SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free code path.")]
+    [RequiresDynamicCode(
+        "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
+        "McpEndpointsOptions.SerializerOptions has no TypeInfoResolver. Set SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free code path.")]
+    public async Task<CallToolResult> InvokeToolAsync(
+        string httpMethod,
+        string relativePath,
+        string? queryString,
+        object? body,
+        Type? bodyType,
+        McpToolOutputShape? output,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await SendAsync(httpMethod, relativePath, queryString, body, bodyType, cancellationToken)
+            .ConfigureAwait(false);
+        ThrowIfConfigured(response);
+        return McpToolResults.Create(response, output, _options);
+    }
+
+    private void ThrowIfConfigured(McpEndpointResponse response)
+    {
+        if (_options.ThrowOnUnsuccessfulResponse && !response.IsSuccessStatusCode)
+            throw new McpEndpointInvocationException(
+                response.HttpMethod, response.RequestUrl, response.StatusCode, response.Text ?? string.Empty,
+                McpToolResults.FormatError(response, _options));
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -42,7 +126,8 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     /// via <c>options.GetTypeInfo(bodyType)</c> + <c>JsonSerializer.Serialize(body, typeInfo)</c>,
     /// a path that is free of <see cref="RequiresUnreferencedCodeAttribute"/> and
     /// <see cref="RequiresDynamicCodeAttribute"/>. When <see cref="McpEndpointsOptions.SerializerOptions"/>
-    /// is null the reflective fallback is used. This override is annotated to satisfy IL2046
+    /// is null the reflective fallback is used with <see cref="JsonSerializerDefaults.Web"/>
+    /// (camelCase), the same naming as the tool's input schema. This override is annotated to satisfy IL2046
     /// (the interface member carries <see cref="RequiresUnreferencedCodeAttribute"/>).
     /// </remarks>
     [RequiresUnreferencedCode(
@@ -53,24 +138,36 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
         "McpEndpointsOptions.SerializerOptions is null. Set SerializerOptions with a source-generated " +
         "JsonSerializerContext to use the reflection-free code path.")]
-    public async Task<string> InvokeAsync(
+    public Task<string> InvokeAsync(
         string httpMethod,
         string relativePath,
         string? queryString,
         object? body,
         Type? bodyType,
         CancellationToken cancellationToken = default)
+        => InvokeAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
+
+    [RequiresUnreferencedCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
+    [RequiresDynamicCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
+    private string? SerializeBody(object? body, Type? bodyType)
     {
         string? jsonBody = null;
 
         if (body is not null && bodyType is not null)
         {
-            if (_options.SerializerOptions is { } serOpts)
+            if (_options.SerializerOptions is { TypeInfoResolver: not null } serOpts)
             {
                 // AOT-clean path: user supplied a JsonSerializerContext-backed options instance.
                 // JsonSerializerOptions.GetTypeInfo and JsonSerializer.Serialize(object?, JsonTypeInfo)
                 // carry no [RequiresUnreferencedCode] / [RequiresDynamicCode] attributes.
                 jsonBody = SerializeBodyWithOptions(body, bodyType, serOpts);
+            }
+            else if (_options.SerializerOptions is { } optionsWithoutResolver)
+            {
+                // Options without a TypeInfoResolver (typically set only to change naming): GetTypeInfo
+                // would throw NotSupportedException, so use reflection-based metadata with the user's
+                // settings, as JsonSerializer itself does (#12).
+                jsonBody = SerializeBodyReflective(body, bodyType, optionsWithoutResolver);
             }
             else
             {
@@ -78,11 +175,11 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
                 // so the rest of this class (and the McpIt project with IsAotCompatible=true)
                 // stays analyzer-clean. The outer method is also annotated (IL2046 compliance),
                 // so calling the annotated helper here produces no additional diagnostic.
-                jsonBody = SerializeBodyReflective(body, bodyType);
+                jsonBody = SerializeBodyReflective(body, bodyType, McpItJson.WebDefaults);
             }
         }
 
-        return await SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, cancellationToken);
+        return jsonBody;
     }
 
     /// <summary>
@@ -101,9 +198,12 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
 
     /// <summary>
     /// Reflective serialization fallback used when <see cref="McpEndpointsOptions.SerializerOptions"/>
-    /// is not configured. Isolated here so the enclosing class and all other methods stay
-    /// analyzer-clean under IsAotCompatible=true. This method is only reached at runtime when the
-    /// consumer has not supplied a source-generated <c>JsonSerializerContext</c>.
+    /// is not configured, or is configured without a <c>TypeInfoResolver</c>. Isolated here so the
+    /// enclosing class and all other methods stay analyzer-clean under IsAotCompatible=true. This
+    /// method is only reached at runtime when the consumer has not supplied a source-generated
+    /// <c>JsonSerializerContext</c>. When reflection-based serialization is disabled
+    /// (<c>JsonSerializerIsReflectionEnabledByDefault=false</c>, the Native-AOT default) it throws an
+    /// <see cref="InvalidOperationException"/> that names the fix instead of STJ's generic error.
     /// </summary>
     [RequiresUnreferencedCode(
         "Reflective JsonSerializer.Serialize(object, Type) may fail under trimming. " +
@@ -113,8 +213,12 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         "Reflective JsonSerializer.Serialize(object, Type) requires dynamic code generation. " +
         "Set McpEndpointsOptions.SerializerOptions with a source-generated JsonSerializerContext " +
         "to eliminate this code path entirely.")]
-    private static string SerializeBodyReflective(object body, Type bodyType)
-        => JsonSerializer.Serialize(body, bodyType);
+    private static string SerializeBodyReflective(object body, Type bodyType, JsonSerializerOptions serOpts)
+    {
+        if (!JsonSerializer.IsReflectionEnabledByDefault)
+            throw new InvalidOperationException(McpItJson.MissingResolverMessage(bodyType));
+        return JsonSerializer.Serialize(body, bodyType, serOpts);
+    }
 
     /// <summary>
     /// Copies the configured allowlist of headers (plus <c>Authorization</c> when
@@ -187,6 +291,16 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         CopyHeader(incoming, request, XRealIp);
     }
 
+    private static string FormatDuration(TimeSpan t)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (t.TotalSeconds < 1)
+            return ((int)t.TotalMilliseconds).ToString(inv) + " ms";
+        if (t.TotalMinutes >= 1 && t.Seconds == 0 && t.Milliseconds == 0)
+            return ((long)t.TotalMinutes).ToString(inv) + " min";
+        return t.TotalSeconds.ToString("0.###", inv) + " s";
+    }
+
     private static void CopyHeader(IHeaderDictionary incoming, HttpRequestMessage request, string name)
     {
         if (incoming.TryGetValue(name, out var values) && values.Count > 0)
@@ -213,14 +327,17 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     }
 
     /// <summary>
-    /// Shared HTTP dispatch core. Both public <c>InvokeAsync</c> overloads funnel here after
-    /// body serialization. Preserves the Wave-2 OpenTelemetry activity instrumentation.
+    /// Shared HTTP dispatch core. Every public entry point funnels here after body serialization.
+    /// Preserves the Wave-2 OpenTelemetry activity instrumentation. With <paramref name="alwaysText"/>
+    /// the body is always decoded as text (the legacy string API); otherwise only textual media types
+    /// are (see <see cref="McpEndpointResponse.IsTextMediaType"/>).
     /// </summary>
-    private async Task<string> SendCoreAsync(
+    private async Task<McpEndpointResponse> SendCoreAsync(
         string httpMethod,
         string relativePath,
         string? queryString,
         string? jsonBody,
+        bool alwaysText,
         CancellationToken cancellationToken)
     {
         var baseUrl = ResolveBaseUrl();
@@ -247,17 +364,49 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
 
         ForwardHeaders(request);
 
-        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
-        activity?.SetTag("http.response.status_code", (int)response.StatusCode);
-
-        if (_options.ThrowOnUnsuccessfulResponse && !response.IsSuccessStatusCode)
+        HttpResponseMessage response;
+        try
         {
-            activity?.SetStatus(ActivityStatusCode.Error, $"HTTP {(int)response.StatusCode}");
-            throw new McpEndpointInvocationException(httpMethod, url, (int)response.StatusCode, content);
+            response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Not the caller's cancellation, so HttpClient.Timeout elapsed. Without this the agent
+            // sees only "An error occurred invoking"; McpException's message is passed to the client.
+            activity?.SetStatus(ActivityStatusCode.Error, "timeout");
+            throw new McpException(
+                $"The endpoint call {httpMethod} /{path} did not answer within {FormatDuration(_http.Timeout)} " +
+                "(McpEndpointsOptions.Timeout) and was abandoned. The endpoint may still complete it: " +
+                "check its effect before retrying a call that changes data.",
+                ex);
         }
 
-        return content;
+        using var _ = response;
+        var statusCode = (int)response.StatusCode;
+        activity?.SetTag("http.response.status_code", statusCode);
+        // Status Error when the call fails the tool (an error result or the configured exception);
+        // the legacy string API without ThrowOnUnsuccessfulResponse passes the body through as before.
+        if (!response.IsSuccessStatusCode && (!alwaysText || _options.ThrowOnUnsuccessfulResponse))
+            activity?.SetStatus(ActivityStatusCode.Error, $"HTTP {statusCode}");
+
+        var mediaType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+        string? text = null;
+        ReadOnlyMemory<byte> bytes = default;
+        if (alwaysText || McpEndpointResponse.IsTextMediaType(mediaType))
+            text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        else
+            bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+
+        return new McpEndpointResponse
+        {
+            HttpMethod = httpMethod,
+            RequestPath = "/" + path,
+            RequestUrl = url,
+            StatusCode = statusCode,
+            ReasonPhrase = response.ReasonPhrase,
+            MediaType = mediaType,
+            Text = text,
+            Body = bytes,
+        };
     }
 }

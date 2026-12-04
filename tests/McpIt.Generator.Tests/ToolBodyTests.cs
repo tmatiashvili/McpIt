@@ -68,7 +68,7 @@ public class ToolBodyTests
 
         // Same invoker call shape as a [FromBody] parameter: the object plus its type.
         Assert.Contains(
-            "invoker.InvokeAsync(\"POST\", __path, __query, (object?)body, typeof(global::Demo.ImportRequest), cancellationToken)",
+            "invoker.InvokeToolAsync(\"POST\", __path, __query, (object?)body, typeof(global::Demo.ImportRequest), null, cancellationToken)",
             src);
     }
 

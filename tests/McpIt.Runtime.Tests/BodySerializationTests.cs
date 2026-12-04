@@ -135,12 +135,82 @@ public class BodySerializationTests
         var ctxOpts = new McpEndpointsOptions
         {
             BaseAddress = new Uri("http://localhost/"),
-            SerializerOptions = new JsonSerializerOptions { TypeInfoResolver = BodyTestContext.Default },
+            // Web defaults (camelCase) match the reflective default since #11.
+            SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = BodyTestContext.Default },
         };
         var ctxInvoker = MakeInvoker(new HttpClient(ctxHandler), ctxOpts);
         await ctxInvoker.InvokeAsync("POST", "n", null, (object?)note, typeof(OrderNote), CancellationToken.None);
 
         Assert.Equal(reflHandler.LastBody, ctxHandler.LastBody);
+    }
+
+    [Fact]
+    public async Task Default_options_send_the_body_in_camelCase_like_the_tool_schema()
+    {
+        // #11: the input schema the MCP SDK publishes uses camelCase names, so the body must be
+        // sent with the same names (JsonSerializerDefaults.Web), not PascalCase.
+        var handler = new CapturingHandler();
+        var invoker = MakeInvoker(new HttpClient(handler));
+
+        await invoker.InvokeAsync("POST", "notes", null, (object?)new OrderNote("x", 1), typeof(OrderNote), CancellationToken.None);
+
+        Assert.Equal("{\"note\":\"x\",\"priority\":1}", handler.LastBody);
+    }
+
+    [Fact]
+    public async Task Interface_default_body_overload_also_sends_camelCase()
+    {
+        // Custom invokers that implement only the string overload inherit the default
+        // object-body overload; it must use the same Web defaults.
+        var custom = new StringOnlyInvoker();
+        IMcpEndpointInvoker invoker = custom;
+
+        await invoker.InvokeAsync("POST", "notes", null, (object?)new OrderNote("x", 1), typeof(OrderNote), CancellationToken.None);
+
+        Assert.Equal("{\"note\":\"x\",\"priority\":1}", custom.LastBody);
+    }
+
+    private sealed class StringOnlyInvoker : IMcpEndpointInvoker
+    {
+        public string? LastBody;
+        public Task<string> InvokeAsync(string httpMethod, string relativePath, string? queryString, string? jsonBody, CancellationToken cancellationToken = default)
+        {
+            LastBody = jsonBody;
+            return Task.FromResult("ok");
+        }
+    }
+
+    [Fact]
+    public async Task Options_without_a_TypeInfoResolver_fall_back_to_reflection_instead_of_throwing()
+    {
+        // #12: the natural way to change naming is new JsonSerializerOptions(...) with no resolver.
+        // GetTypeInfo used to throw NotSupportedException on every body call.
+        var handler = new CapturingHandler();
+        var options = new McpEndpointsOptions
+        {
+            SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web),
+        };
+        var invoker = MakeInvoker(new HttpClient(handler), options);
+
+        await invoker.InvokeAsync("POST", "notes", null, (object?)new OrderNote("x", 1), typeof(OrderNote), CancellationToken.None);
+        await invoker.InvokeAsync("POST", "notes", null, (object?)new OrderNote("y", 2), typeof(OrderNote), CancellationToken.None);
+
+        Assert.Equal("{\"note\":\"y\",\"priority\":2}", handler.LastBody);
+    }
+
+    [Fact]
+    public async Task Options_without_a_TypeInfoResolver_keep_their_own_naming_policy()
+    {
+        var handler = new CapturingHandler();
+        var options = new McpEndpointsOptions
+        {
+            SerializerOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.KebabCaseUpper },
+        };
+        var invoker = MakeInvoker(new HttpClient(handler), options);
+
+        await invoker.InvokeAsync("POST", "notes", null, (object?)new OrderNote("x", 1), typeof(OrderNote), CancellationToken.None);
+
+        Assert.Equal("{\"NOTE\":\"x\",\"PRIORITY\":1}", handler.LastBody);
     }
 
     [Fact]

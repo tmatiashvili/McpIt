@@ -145,11 +145,14 @@ builder.Services.AddMcpEndpoints(o =>
     o.BaseAddress = new Uri("https://localhost:5001/");   // required when forwarding
     o.ForwardAuthorization = true;                         // copy Authorization
     o.ForwardedHeaders.Add("X-Api-Key");                   // and any other named headers
-    o.ThrowOnUnsuccessfulResponse = true;                  // surface 401/403/500 as errors
 });
 ```
 
-Forwarding without a pinned `BaseAddress` throws at startup, because an auto-detected host comes from the client-controlled `Host` header.
+Forwarding without a pinned `BaseAddress` throws at startup, because an auto-detected host comes from the client-controlled `Host` header. A 401 or 403 reaches the agent as a tool error with the status and body.
+
+### What does the agent see when an endpoint fails or returns a file?
+
+A non-2xx answer becomes a tool error (`isError: true`) with text such as `HTTP 404 Not Found: {...}`. Set `AddMcpEndpoints(o => o.ErrorDetail = McpErrorDetail.Status)` to leave error bodies out, or `McpErrorDetail.None` to hide the status too. An image comes back as MCP image content, audio as audio content, and other binary types (PDF, Excel, `application/octet-stream`) as an embedded resource with a base64 blob, up to `MaxBinaryBytes` (1 MiB by default); larger files are described in one line instead. A loopback call that exceeds `Timeout` (100 s by default) returns an error saying the endpoint may still complete it.
 
 ### My per-IP rate limits and IP rules see every agent as 127.0.0.1
 
@@ -196,9 +199,9 @@ It reads any MCP server (or a saved `tools/list` JSON), prints per-tool and tota
 
 ### Does McpIt support Native AOT?
 
-Not fully yet. The `McpIt` runtime library is marked `IsAotCompatible` and builds with trim and AOT analyzer warnings treated as errors. But every generated tool (GET included) calls `IMcpEndpointInvoker.InvokeAsync(..., object?, Type?, ...)`, which is annotated `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, so your app gets IL2026/IL3050 warnings under trim or AOT analysis. `AddControllers()` (MVC) is not AOT-compatible either.
+Not fully yet. The `McpIt` runtime library is marked `IsAotCompatible` and builds with trim and AOT analyzer warnings treated as errors. But every generated tool (GET included) calls `IMcpEndpointInvoker.InvokeToolAsync(..., object?, Type?, ...)`, which is annotated `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, so your app gets IL2026/IL3050 warnings under trim or AOT analysis. `AddControllers()` (MVC) is not AOT-compatible either.
 
-What helps today: supply a source-generated `JsonSerializerContext` through `AddMcpEndpoints(o => o.SerializerOptions = ...)` so request bodies are serialized without reflection at runtime. The repository also has a manual AOT publish script (`benchmarks/aot-publish-smoke.sh`); it is not run by CI.
+What helps today: supply a source-generated `JsonSerializerContext` through `AddMcpEndpoints(o => o.SerializerOptions = ...)` so request bodies are serialized without reflection at runtime. Start the options from `JsonSerializerDefaults.Web` to keep the camelCase names the tool schema shows. Options without a `TypeInfoResolver` also work, through reflection; with reflection disabled, `AddMcpEndpoints` throws at startup until you set one. The repository also has a manual AOT publish script (`benchmarks/aot-publish-smoke.sh`); it is not run by CI.
 
 ### Does it work with API versioning?
 

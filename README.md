@@ -115,7 +115,7 @@ To an MCP client, a `tools/list` call now returns the tool:
 }
 ```
 
-When the agent calls `getOrder`, the generated tool sends a loopback HTTP request to your own app (through a typed `HttpClient` registered by `AddMcpEndpoints`). Your real `GetOrder` action handles it, so routing, model binding, filters, validation, middleware and business logic all run exactly as they do for any other HTTP caller. The response body is returned to the agent, optionally shaped first with `[McpToolOutput]`.
+When the agent calls `getOrder`, the generated tool sends a loopback HTTP request to your own app (through a typed `HttpClient` registered by `AddMcpEndpoints`). Your real `GetOrder` action handles it, so routing, model binding, filters, validation, middleware and business logic all run exactly as they do for any other HTTP caller. The response is returned to the agent: text and JSON as text (optionally shaped first with `[McpToolOutput]`), images, audio and files as MCP image, audio and resource content, and a non-2xx answer as a tool error with its status and body (see [Errors, binary answers and timeouts](#errors-binary-answers-and-timeouts)).
 
 Tool discovery is done by the source generator, not by scanning your controllers with reflection at runtime. For what this means for trimming and Native AOT, see [Native AOT](#native-aot).
 
@@ -212,13 +212,58 @@ It is off by default, so existing apps are unchanged. It does not require `BaseA
 
 **`[McpTool]` on `[AllowAnonymous]` actions.** An anonymous endpoint exposed as a tool (login, sign-up, password reset) is reachable by any MCP client. Its IP-based throttling only works with `ForwardClientAddress` (or an equivalent), so turn it on before exposing such actions, or keep them out of the tool surface.
 
-By default a non-2xx response from your endpoint is returned to the agent as-is, which can surface a 401 page as if it were a successful result. Turn that into a real error:
+A 401 or 403 from a protected endpoint reaches the agent as a tool error (`HTTP 401 Unauthorized: ...`); see [Errors, binary answers and timeouts](#errors-binary-answers-and-timeouts).
 
-```csharp
-options.ThrowOnUnsuccessfulResponse = true;   // non-2xx throws McpEndpointInvocationException
+---
+
+## Errors, binary answers and timeouts
+
+### Endpoint errors
+
+A non-2xx answer is returned to the agent as a tool error (`isError: true`) whose text has the status code, the reason phrase and the response body, so the agent can tell a 401 (needs login) from a 404 (wrong id), read a validation message and fix its call, or wait after a 503:
+
+```json
+{"content":[{"type":"text","text":"HTTP 400 Bad Request: {\"title\":\"One or more validation errors occurred.\",\"errors\":{\"month\":[\"month must be 1-12\"]}}"}],"isError":true}
 ```
 
-`McpEndpointInvocationException` carries the `StatusCode` and `ResponseBody`. This is opt-in to preserve the prior pass-through behavior.
+The body is cut at `MaxErrorBodyLength` characters (default 2000) and is never shaped by `[McpToolOutput]`. If your error pages can contain internals (stack traces, the developer exception page, SQL), show less:
+
+```csharp
+builder.Services.AddMcpEndpoints(o =>
+{
+    o.ErrorDetail = McpErrorDetail.Status;   // "HTTP 500 Internal Server Error", no body
+    // McpErrorDetail.None: only "The endpoint call failed."
+});
+```
+
+`ThrowOnUnsuccessfulResponse = true` throws `McpEndpointInvocationException` (with `StatusCode`, `ResponseBody` and `RequestUrl`) instead, for MCP call filters or other server-side code that wants an exception. It derives from the SDK's `McpException`, so the agent still gets an error result with the same `ErrorDetail` text rather than the SDK's generic "An error occurred invoking".
+
+### Binary answers
+
+The answer's `Content-Type` decides what the agent gets:
+
+| Content-Type | Tool result |
+|---|---|
+| `text/*`, JSON, XML (`image/svg+xml` too), YAML, CSV, none | text, shaped by `[McpToolOutput]` |
+| `image/*` | image content (base64 `data`, `mimeType`) |
+| `audio/*` | audio content |
+| anything else (`application/pdf`, `application/octet-stream`, office formats) | an embedded resource with a base64 `blob`, the `mimeType` and the URI `mcpit://endpoint/<path>` |
+
+Binary answers larger than `MaxBinaryBytes` (default 1 MiB) are replaced by a short text such as `Binary response not returned: application/pdf, 3.2 MB, over the McpEndpointsOptions.MaxBinaryBytes limit of 1 MB.`, since base64 content lands in the model's context. Set `MaxBinaryBytes = 0` to always return that text instead of the bytes.
+
+### Loopback timeouts and resilience
+
+A loopback call fails after `HttpClient`'s 100 seconds unless you set `Timeout` (`Timeout.InfiniteTimeSpan` is allowed). The agent then gets a tool error saying the endpoint did not answer in time and may still complete. Cancelling the MCP request (`notifications/cancelled`) cancels the loopback call too.
+
+```csharp
+builder.Services.AddMcpEndpoints(
+    o => o.Timeout = TimeSpan.FromMinutes(5),
+    http => http.AddStandardResilienceHandler());   // the loopback client's IHttpClientBuilder
+```
+
+The loopback `HttpClient` is a typed client named `McpEndpointsOptions.HttpClientName`, so `services.AddHttpClient(McpEndpointsOptions.HttpClientName)` reaches it as well (delegating handlers, a primary handler, Polly).
+
+**A timeout or retry does not undo a write.** When a call times out, the endpoint keeps running: a booking or payment can commit after the agent was told the call failed, and an agent (or a retry handler) that tries again makes it twice. For tools marked `AllowDestructive`, set a `Timeout` longer than the endpoint takes, make the endpoint idempotent (an idempotency key, or a check for an existing record), and keep retry handlers to idempotent requests.
 
 ---
 
@@ -507,7 +552,7 @@ No McpIt-specific packages are required. The `ActivitySource` is always present 
 
 The `McpIt` runtime library builds with `IsAotCompatible` and with trim and AOT analyzer warnings treated as errors. Full Native-AOT publishing of an app that uses generated tools is **not supported yet**:
 
-- Every generated tool, GET included, calls `IMcpEndpointInvoker.InvokeAsync(..., object? body, Type? bodyType, ...)`, which is annotated `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. Trim or AOT analysis of your app therefore reports IL2026/IL3050 for generated tools.
+- Every generated tool, GET included, calls `IMcpEndpointInvoker.InvokeToolAsync(..., object? body, Type? bodyType, ...)`, which is annotated `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. Trim or AOT analysis of your app therefore reports IL2026/IL3050 for generated tools.
 - `AddControllers()` (MVC) is not AOT-compatible, and the SDK's `WithToolsFromAssembly()` discovers tools with reflection.
 
 What you can do today is keep request-body serialization off the reflection path. By default, when a generated tool sends a `[FromBody]` payload, McpIt serializes it with reflective `System.Text.Json`. Supply a `JsonSerializerContext` via `SerializerOptions` instead:
@@ -516,7 +561,8 @@ What you can do today is keep request-body serialization off the reflection path
 // In Program.cs:
 builder.Services.AddMcpEndpoints(o =>
 {
-    o.SerializerOptions = new System.Text.Json.JsonSerializerOptions
+    // Start from JsonSerializerDefaults.Web to keep the camelCase names the tool schema shows.
+    o.SerializerOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
     {
         TypeInfoResolver = SampleJsonContext.Default
     };
@@ -527,7 +573,9 @@ builder.Services.AddMcpEndpoints(o =>
 internal partial class SampleJsonContext : JsonSerializerContext { }
 ```
 
-When `SerializerOptions` is set, the loopback request-body path calls `GetTypeInfo(bodyType)` instead of reflective `JsonSerializer.Serialize`. Omitting `SerializerOptions` falls back to reflective serialization (the zero-config default).
+When `SerializerOptions` is set, the loopback request-body path calls `GetTypeInfo(bodyType)` instead of reflective `JsonSerializer.Serialize`. Omitting `SerializerOptions` falls back to reflective serialization (the zero-config default) with `JsonSerializerDefaults.Web`, so bodies are sent in camelCase, the names the tool's input schema shows. Options you supply are used as they are: start from `JsonSerializerDefaults.Web` (as above) to keep camelCase, or set your own naming policy. `SerializerOptions` is also the way to change body naming or converters when AOT is not a concern.
+
+A `TypeInfoResolver` is optional. `o.SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web) { ... }` without one serializes bodies with reflection-based metadata and your settings, as `JsonSerializer` does. A source-generated context is required only where reflection-based serialization is disabled (Native AOT, `JsonSerializerIsReflectionEnabledByDefault=false`); there `AddMcpEndpoints` throws at startup if the resolver is missing.
 
 ---
 

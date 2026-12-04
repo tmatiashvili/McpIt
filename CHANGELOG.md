@@ -5,8 +5,79 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
 
 ## [Unreleased]
 
+### Added
+
+- **`McpEndpointsOptions.Timeout` and access to the loopback `HttpClient`**
+  ([#19](https://github.com/tmatiashvili/McpIt/issues/19)). Loopback calls were stuck at
+  `HttpClient`'s 100 s timeout, so a slow endpoint failed as a tool call, and a write could commit
+  after the agent was told it failed. `Timeout` (a `TimeSpan`, `Timeout.InfiniteTimeSpan`
+  allowed) sets the loopback client's timeout; `null` keeps 100 s. A timeout now reaches the agent
+  as a tool error that names the call and the limit and warns that the endpoint may still complete,
+  instead of "An error occurred invoking". The new overload
+  `AddMcpEndpoints(configure, configureHttpClient)` hands you the loopback client's
+  `IHttpClientBuilder` for resilience handlers; the client is also reachable by its name,
+  `McpEndpointsOptions.HttpClientName`. The existing `AddMcpEndpoints` signature is unchanged.
+  Cancelling the MCP request already cancelled the loopback call; this is now tested. The README
+  and the `AllowDestructive` XML doc describe the duplicate-write risk of timeouts and retries.
+
+### Changed
+
+- **Behavior change: request bodies are sent in camelCase by default**
+  ([#11](https://github.com/tmatiashvili/McpIt/issues/11)). With `SerializerOptions` unset, bodies
+  were serialized with the bare `System.Text.Json` defaults, so property names went out in
+  PascalCase (`{"In":true}`) while the tool's input schema told the agent camelCase
+  (`{"in":true}`). `[FromBody]` binding is case-insensitive by default, which hid this, but an
+  endpoint that matches names exactly, or a model with camelCase `[JsonPropertyName]`, got missing
+  fields. Bodies now use `JsonSerializerDefaults.Web` (camelCase), the naming the MCP SDK and
+  ASP.NET Core use. Options you set in `SerializerOptions` are used unchanged: if they start from
+  `new JsonSerializerOptions()` they still send PascalCase, so start from
+  `new JsonSerializerOptions(JsonSerializerDefaults.Web)` (the sample and README now do). An app
+  that relies on PascalCase bodies can set its own options with no naming policy.
+- **Behavior change: a non-2xx answer is a tool error with its status and body**
+  ([#17](https://github.com/tmatiashvili/McpIt/issues/17)). By default an error answer was returned
+  to the agent as a normal, successful result, and with `ThrowOnUnsuccessfulResponse = true` the
+  SDK replaced the exception's message with "An error occurred invoking 'x'", so the agent could
+  not tell a 401 from a 404, a fixable 400 or a 503. Generated tools now return an error result
+  (`isError: true`) whose text is `HTTP 400 Bad Request: {body}`, with the body capped at the new
+  `MaxErrorBodyLength` (2000 characters) and not shaped by `[McpToolOutput]`. The new
+  `McpEndpointsOptions.ErrorDetail` (`StatusAndBody` by default, `Status`, `None`) hides bodies or
+  the status for apps whose error pages contain internals; the default shows no more than the
+  previous pass-through did. `McpEndpointInvocationException` now derives from
+  `ModelContextProtocol.McpException` and, when thrown by the invoker, carries the same
+  `ErrorDetail` text as its message, which the SDK passes to the agent; `ThrowOnUnsuccessfulResponse`
+  stays for server-side code that wants the exception.
+- **Behavior change: binary answers are returned as MCP content instead of corrupted text**
+  ([#18](https://github.com/tmatiashvili/McpIt/issues/18)). A `File(bytes, "image/png")`, a PDF or
+  an Excel export was decoded as UTF-8, turning invalid sequences into U+FFFD. The answer's
+  `Content-Type` now decides: `image/*` becomes image content, `audio/*` audio content, and other
+  non-text types (`application/pdf`, `application/octet-stream`, office formats) an embedded resource
+  with a base64 blob and its MIME type. Text types (`text/*`, JSON, XML including SVG, YAML, CSV, or
+  no content type) stay text, decoded with the answer's charset, and are the only answers
+  `[McpToolOutput]` shapes. The new `McpEndpointsOptions.MaxBinaryBytes` (1 MiB by default) replaces
+  larger files with a one-line description (type and size); `0` always returns the description.
+- **Generated tools return `CallToolResult`** (for #17 and #18). The generated `Invoke` method now
+  returns `Task<CallToolResult>` and calls the new `IMcpEndpointInvoker.InvokeToolAsync(...,
+  McpToolOutputShape? output, ...)`. The member has a default implementation, so custom invokers
+  still compile; without an override it returns their `InvokeAsync` text as before. Code that
+  invoked generated tool methods directly (for example through reflection in tests) and expected
+  `Task<string>` must read the text block of the result. The string `InvokeAsync` overloads are
+  unchanged. New public types: `McpEndpointResponse` (status, reason, media type, text or bytes,
+  returned by the new `HttpClientMcpEndpointInvoker.SendAsync`), `McpToolResults` (builds the tool
+  result from it, for custom invokers), `McpToolOutputShape` and `McpErrorDetail`.
+
 ### Fixed
 
+- **`SerializerOptions` without a `TypeInfoResolver` no longer makes every body tool call throw**
+  ([#12](https://github.com/tmatiashvili/McpIt/issues/12)). Setting
+  `o.SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)` to change naming
+  built and started, then failed each call with a body with
+  `NotSupportedException: JsonTypeInfo metadata ... TypeInfoResolver of type '<null>'`, which the
+  agent saw only as "An error occurred invoking". Options without a resolver now fall back to
+  reflection-based metadata with your settings, as `JsonSerializer` does; options with a
+  source-generated context keep the reflection-free path. Where reflection-based serialization is
+  disabled (Native AOT), `AddMcpEndpoints` throws at startup with a message naming
+  `TypeInfoResolver` instead of failing on the first call. The `SerializerOptions` XML doc and the
+  README say when a resolver is required.
 - **XML doc descriptions keep `<see cref>`/`<paramref>` text and lose line indentation**
   ([#20](https://github.com/tmatiashvili/McpIt/issues/20)). Tool and parameter descriptions
   read `<summary>` and `<param>` as raw element text, so self-closing `<see cref="..."/>` and

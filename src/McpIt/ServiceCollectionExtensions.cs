@@ -20,12 +20,44 @@ public static class ServiceCollectionExtensions
     /// credentials and does not require one. Set <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> to
     /// surface non-2xx responses as <see cref="McpEndpointInvocationException"/>.
     /// </param>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="McpEndpointsOptions.Timeout"/> is zero or negative.</exception>
     /// <exception cref="InvalidOperationException">
-    /// Header forwarding is configured without a pinned <see cref="McpEndpointsOptions.BaseAddress"/>.
+    /// Header forwarding is configured without a pinned <see cref="McpEndpointsOptions.BaseAddress"/>,
+    /// or <see cref="McpEndpointsOptions.SerializerOptions"/> has no <c>TypeInfoResolver</c> while
+    /// reflection-based JSON serialization is disabled (Native AOT).
     /// </exception>
     public static IServiceCollection AddMcpEndpoints(
         this IServiceCollection services,
         Action<McpEndpointsOptions>? configure = null)
+    {
+        AddMcpEndpointsCore(services, configure);
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the loopback invoker like <see cref="AddMcpEndpoints(IServiceCollection, Action{McpEndpointsOptions}?)"/>
+    /// and hands <paramref name="configureHttpClient"/> the <see cref="IHttpClientBuilder"/> of the
+    /// loopback <see cref="System.Net.Http.HttpClient"/> (named <see cref="McpEndpointsOptions.HttpClientName"/>),
+    /// so you can add resilience handlers, a primary handler or your own timeouts.
+    /// </summary>
+    /// <remarks>
+    /// Retrying a loopback call repeats the endpoint call. Only add retries for idempotent tools, or
+    /// make the retry policy skip POST/PATCH and other non-idempotent requests.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">See the other overload.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="McpEndpointsOptions.Timeout"/> is zero or negative.</exception>
+    public static IServiceCollection AddMcpEndpoints(
+        this IServiceCollection services,
+        Action<McpEndpointsOptions>? configure,
+        Action<IHttpClientBuilder> configureHttpClient)
+    {
+        if (configureHttpClient is null)
+            throw new ArgumentNullException(nameof(configureHttpClient));
+        configureHttpClient(AddMcpEndpointsCore(services, configure));
+        return services;
+    }
+
+    private static IHttpClientBuilder AddMcpEndpointsCore(IServiceCollection services, Action<McpEndpointsOptions>? configure)
     {
         var options = new McpEndpointsOptions();
         configure?.Invoke(options);
@@ -42,10 +74,25 @@ public static class ServiceCollectionExtensions
                 "Host header, so a spoofed host could receive the forwarded credentials. Set " +
                 "options.BaseAddress to the host you trust (e.g. new Uri(\"https://localhost:5001/\")).");
 
+        // A SerializerOptions without a TypeInfoResolver falls back to reflection-based metadata (#12).
+        // When reflection is disabled (Native AOT), that fallback cannot work: fail at startup with the
+        // fix instead of on the first tool call.
+        if (options.SerializerOptions is { TypeInfoResolver: null } && !System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault)
+            throw new InvalidOperationException(McpItJson.MissingResolverMessage(null));
+
+        if (options.Timeout is { } timeout && timeout <= TimeSpan.Zero && timeout != System.Threading.Timeout.InfiniteTimeSpan)
+            throw new ArgumentOutOfRangeException(
+                nameof(McpEndpointsOptions.Timeout), timeout,
+                "McpEndpointsOptions.Timeout must be positive or Timeout.InfiniteTimeSpan.");
+
         services.AddHttpContextAccessor();
         services.AddSingleton(options);
-        services.AddHttpClient<IMcpEndpointInvoker, HttpClientMcpEndpointInvoker>();
-
-        return services;
+        return services.AddHttpClient<IMcpEndpointInvoker, HttpClientMcpEndpointInvoker>(
+            McpEndpointsOptions.HttpClientName,
+            client =>
+            {
+                if (options.Timeout is { } t)
+                    client.Timeout = t;
+            });
     }
 }

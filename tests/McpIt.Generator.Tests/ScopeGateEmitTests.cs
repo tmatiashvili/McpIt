@@ -125,7 +125,8 @@ public class ScopeGateEmitTests
     {
         var result = GeneratorTestHarness.Run(ControllerSource("admin"));
 
-        Assert.Contains("McpScopeGuard.Denied", result.AllGeneratedSource);
+        // The denial JSON is returned as a text result, as before.
+        Assert.Contains("return global::McpIt.McpToolResults.Text(global::McpIt.McpScopeGuard.Denied(", result.AllGeneratedSource);
     }
 
     [Fact]
@@ -145,8 +146,8 @@ public class ScopeGateEmitTests
     {
         var result = GeneratorTestHarness.Run(ControllerSource("read"));
 
-        // Scope-gated tools always emit as async Task<string>.
-        Assert.Contains("public static async global::System.Threading.Tasks.Task<string> Invoke", result.AllGeneratedSource);
+        // Scope-gated tools always emit as async Task<CallToolResult>.
+        Assert.Contains("public static async global::System.Threading.Tasks.Task<global::ModelContextProtocol.Protocol.CallToolResult> Invoke", result.AllGeneratedSource);
     }
 
     [Fact]
@@ -154,9 +155,9 @@ public class ScopeGateEmitTests
     {
         var result = GeneratorTestHarness.Run(ControllerSourceNoScope);
 
-        // Unscoped tools without output shaping use the non-async Task<string> expression body.
-        Assert.Contains("public static global::System.Threading.Tasks.Task<string> Invoke", result.AllGeneratedSource);
-        Assert.DoesNotContain("public static async global::System.Threading.Tasks.Task<string> Invoke", result.AllGeneratedSource);
+        // Unscoped tools return the invoker's task directly.
+        Assert.Contains("public static global::System.Threading.Tasks.Task<global::ModelContextProtocol.Protocol.CallToolResult> Invoke", result.AllGeneratedSource);
+        Assert.DoesNotContain("public static async ", result.AllGeneratedSource);
     }
 
     // -------------------------------------------------------------------------
@@ -169,7 +170,7 @@ public class ScopeGateEmitTests
         var result = GeneratorTestHarness.Run(ControllerSource("read"));
 
         // The invoker call must still be present (after the guard).
-        Assert.Contains("invoker.InvokeAsync", result.AllGeneratedSource);
+        Assert.Contains("return await invoker.InvokeToolAsync(", result.AllGeneratedSource);
     }
 
     [Fact]
@@ -209,7 +210,7 @@ public class ScopeGateEmitTests
         var result = GeneratorTestHarness.Run(src);
 
         Assert.Contains("McpScopeGuard.HasScope", result.AllGeneratedSource);
-        Assert.Contains("OutputShaper.Shape", result.AllGeneratedSource);
+        Assert.Contains("new global::McpIt.McpToolOutputShape(500, null, null)", result.AllGeneratedSource);
         var errors = result.CompilationDiagnostics
             .Where(d => d.Severity == DiagnosticSeverity.Error)
             .ToList();

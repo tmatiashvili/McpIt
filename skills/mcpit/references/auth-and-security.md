@@ -45,13 +45,19 @@ app.UseForwardedHeaders();                                 // before rate limiti
 - Exposing `[AllowAnonymous]` actions (login, password reset) as tools: enable it first, or
   their IP throttling does not apply to MCP callers.
 
-## Make failures visible to the agent
+## What the agent sees on failures
 
-```csharp
-options.ThrowOnUnsuccessfulResponse = true; // non-2xx throws McpEndpointInvocationException
-```
-
-Without this, a 401/500 body is returned to the agent as if it were a normal result.
+- A non-2xx answer is a tool error (`isError: true`): `HTTP 400 Bad Request: <body>`, body capped
+  at `MaxErrorBodyLength` (2000). In 1.6.1 and earlier it was returned as a normal result unless
+  `ThrowOnUnsuccessfulResponse` was set.
+- Error pages with internals: `options.ErrorDetail = McpErrorDetail.Status` (status only) or
+  `McpErrorDetail.None`.
+- `options.ThrowOnUnsuccessfulResponse = true` throws `McpEndpointInvocationException` for server-side
+  code; it is an `McpException`, so the agent still gets the `ErrorDetail` text.
+- Images, audio and files come back as MCP image/audio/resource content up to `MaxBinaryBytes`
+  (1 MiB); `MaxBinaryBytes = 0` returns a one-line description instead.
+- Slow endpoints: `options.Timeout` (default 100 s). A timed-out write may still commit; make slow
+  writes idempotent before letting agents retry them.
 
 ## Per-tool scope gate
 

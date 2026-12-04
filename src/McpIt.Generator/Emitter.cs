@@ -58,83 +58,59 @@ public static class Emitter
         allParams.Add("global::System.Threading.CancellationToken cancellationToken = default");
         var paramList = string.Join(",\n            ", allParams);
 
-        // --- Scope-gated path: always async Task<string> ---
-        // The guard check returns a string directly; async lets us freely mix the guard's
-        // synchronous return with the awaited invoker call, and handles both shaping variants.
+        // The tool returns the MCP result the invoker builds from the endpoint's answer: text/JSON
+        // (shaped by [McpToolOutput]), image/audio/resource blocks for binary content, or an
+        // isError result for a non-2xx answer (#17, #18).
+        const string resultType = "global::System.Threading.Tasks.Task<global::ModelContextProtocol.Protocol.CallToolResult>";
+        var invokeCall =
+            $"invoker.InvokeToolAsync(\"{model.HttpMethod}\", __path, __query, {bodyObjectBuild}, {bodyTypeBuild}, {BuildOutputShapeExpression(model)}, cancellationToken)";
+
+        // --- Scope-gated path: async, so the guard's denial and the awaited call can share a body ---
         if (model.RequiredScope is not null)
         {
             var escapedScope = Escape(model.RequiredScope);
             var escapedToolName = Escape(model.ToolName);
-            string invokeAndReturn;
-            if (model.HasOutputShaping)
-            {
-                var maxLengthExpr = model.OutputMaxLength.HasValue
-                    ? model.OutputMaxLength.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    : "null";
-                var fieldsExpr = model.OutputFields.Count > 0
-                    ? "new string[] { " + string.Join(", ", model.OutputFields.Select(f => "\"" + Escape(f) + "\"")) + " }"
-                    : "null";
-                var maxItemsExpr = model.OutputMaxItems.HasValue
-                    ? model.OutputMaxItems.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    : "null";
-                invokeAndReturn =
-                    $"var __r = await invoker.InvokeAsync(\"{model.HttpMethod}\", __path, __query, {bodyObjectBuild}, {bodyTypeBuild}, cancellationToken);\n" +
-                    $"        return global::McpIt.OutputShaper.Shape(__r, {maxLengthExpr}, {fieldsExpr}, {maxItemsExpr});";
-            }
-            else
-            {
-                invokeAndReturn =
-                    $"return await invoker.InvokeAsync(\"{model.HttpMethod}\", __path, __query, {bodyObjectBuild}, {bodyTypeBuild}, cancellationToken);";
-            }
 
             return $$"""
-                public static async global::System.Threading.Tasks.Task<string> Invoke(
+                public static async {{resultType}} Invoke(
                         {{paramList}})
                     {
                         if (!global::McpIt.McpScopeGuard.HasScope(httpContextAccessor, "{{escapedScope}}"))
-                            return global::McpIt.McpScopeGuard.Denied("{{escapedToolName}}", "{{escapedScope}}");
+                            return global::McpIt.McpToolResults.Text(global::McpIt.McpScopeGuard.Denied("{{escapedToolName}}", "{{escapedScope}}"));
                         string __path = {{routeBuild}};
                         string? __query = {{queryBuild}};
-                        {{invokeAndReturn}}
+                        return await {{invokeCall}};
                     }
                 """;
         }
 
-        // --- Non-scope-gated path: output shaping variant (async) ---
-        if (model.HasOutputShaping)
-        {
-            var maxLengthExpr = model.OutputMaxLength.HasValue
-                ? model.OutputMaxLength.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                : "null";
-            var fieldsExpr = model.OutputFields.Count > 0
-                ? "new string[] { " + string.Join(", ", model.OutputFields.Select(f => "\"" + Escape(f) + "\"")) + " }"
-                : "null";
-            var maxItemsExpr = model.OutputMaxItems.HasValue
-                ? model.OutputMaxItems.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                : "null";
-
-            return $$"""
-                public static async global::System.Threading.Tasks.Task<string> Invoke(
-                        {{paramList}})
-                    {
-                        string __path = {{routeBuild}};
-                        string? __query = {{queryBuild}};
-                        var __r = await invoker.InvokeAsync("{{model.HttpMethod}}", __path, __query, {{bodyObjectBuild}}, {{bodyTypeBuild}}, cancellationToken);
-                        return global::McpIt.OutputShaper.Shape(__r, {{maxLengthExpr}}, {{fieldsExpr}}, {{maxItemsExpr}});
-                    }
-                """;
-        }
-
-        // --- Non-scope-gated path: plain Task<string> expression body ---
         return $$"""
-            public static global::System.Threading.Tasks.Task<string> Invoke(
+            public static {{resultType}} Invoke(
                     {{paramList}})
                 {
                     string __path = {{routeBuild}};
                     string? __query = {{queryBuild}};
-                    return invoker.InvokeAsync("{{model.HttpMethod}}", __path, __query, {{bodyObjectBuild}}, {{bodyTypeBuild}}, cancellationToken);
+                    return {{invokeCall}};
                 }
             """;
+    }
+
+    // "null" when the tool has no [McpToolOutput], otherwise a McpToolOutputShape construction.
+    private static string BuildOutputShapeExpression(EndpointModel model)
+    {
+        if (!model.HasOutputShaping)
+            return "null";
+
+        var maxLengthExpr = model.OutputMaxLength.HasValue
+            ? model.OutputMaxLength.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "null";
+        var fieldsExpr = model.OutputFields.Count > 0
+            ? "new string[] { " + string.Join(", ", model.OutputFields.Select(f => "\"" + Escape(f) + "\"")) + " }"
+            : "null";
+        var maxItemsExpr = model.OutputMaxItems.HasValue
+            ? model.OutputMaxItems.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "null";
+        return $"new global::McpIt.McpToolOutputShape({maxLengthExpr}, {fieldsExpr}, {maxItemsExpr})";
     }
 
     // ---------------------------------------------------------------------------

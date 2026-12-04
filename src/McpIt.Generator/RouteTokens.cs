@@ -39,6 +39,32 @@ internal static class RouteTokens
     }
 
     /// <summary>
+    /// Joins a controller's <c>[Route]</c> template and an action template the way MVC does: an
+    /// action template starting with <c>~/</c> or <c>/</c> is absolute and replaces the controller
+    /// prefix (issue #14); otherwise the two are joined with one <c>/</c>.
+    /// </summary>
+    public static string CombineControllerRoute(string classRoute, string actionRoute)
+    {
+        if (IsRooted(actionRoute)) return StripRoot(actionRoute).Trim('/');
+        return Join(StripRoot(classRoute), actionRoute);
+    }
+
+    private static bool IsRooted(string template) =>
+        template.StartsWith("~/", StringComparison.Ordinal) || template.StartsWith("/", StringComparison.Ordinal);
+
+    private static string StripRoot(string template) =>
+        template.StartsWith("~/", StringComparison.Ordinal) ? template.Substring(1) : template;
+
+    private static string Join(string prefix, string suffix)
+    {
+        prefix = prefix.Trim('/');
+        suffix = suffix.Trim('/');
+        if (prefix.Length == 0) return suffix;
+        if (suffix.Length == 0) return prefix;
+        return prefix + "/" + suffix;
+    }
+
+    /// <summary>
     /// The route parameters of a template, in order. Handles every ASP.NET Core parameter form:
     /// constraints (<c>{id:int:min(1)}</c>), optional (<c>{x?}</c>), default (<c>{x=5}</c>) and
     /// catch-all (<c>{*rest}</c> / <c>{**rest}</c>); <c>{{</c> and <c>}}</c> are literal braces.

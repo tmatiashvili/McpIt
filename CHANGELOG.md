@@ -18,6 +18,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   becomes empty or its route default. `Guid`, `DateTimeOffset`, `TimeSpan`, `DateOnly`,
   `TimeOnly`, `Uri` and `Version` arguments are now route or query values, never a JSON body.
   The manifest `route` keeps the declared template.
+- **Action routes starting with `~/` or `/` replace the controller prefix**
+  ([#14](https://github.com/tmatiashvili/McpIt/issues/14)). ASP.NET Core treats such an action
+  template as absolute, but McpIt still joined it to the controller's `[Route]`, so
+  `[HttpGet("~/api/extras/availability")]` on a controller routed at `api/orders/{orderId}/extras`
+  called `/api/orders/%7BorderId%7D/extras/~/api/extras/availability` and got a 404. The action
+  template is now used alone, as MVC does, for the loopback path, the manifest `route` (and so its
+  hash) and the tool catalog.
 
 ## [1.6.1] - 2026-12-04
 

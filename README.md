@@ -152,7 +152,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 ## Features
 
 - **Controllers and minimal APIs.** Mark a controller action or a minimal-API handler method with `[McpTool]` to opt it in. For minimal APIs, put `[McpTool]` on a named handler method or directly on an inline lambda and register it with `MapGet`/`MapPost`/etc.; `MapGroup` prefix chaining is supported. Exposure is opt-in: only annotated endpoints become tools. See [Minimal-API support](#minimal-api-support).
-- **Tool names.** `[McpTool]` derives a camelCase name from the method, or set `Name` explicitly. Placed on a controller class, `[McpTool]` sets defaults (such as `NamePrefix`) for that class's annotated actions without exposing anything on its own.
+- **Tool names.** `[McpTool]` derives a camelCase name from the method, or set `Name` explicitly. Like MVC's `SuppressAsyncSuffixInActionNames`, a trailing `Async` is dropped from the derived name and title when the method returns `Task`/`ValueTask` (`GetCountriesAsync` becomes `getCountries`, "Get Countries"), unless that would collide with another tool's name. Placed on a controller class, `[McpTool]` sets defaults (such as `NamePrefix`) for that class's annotated actions without exposing anything on its own.
 - **Output shaping with `[McpToolOutput]`.** Keep responses lean. `Fields` projects the response to the JSON properties you list: top-level names, dot paths (`"customer.name"` drills into a nested object), and array markers (`"lines[].sku"` projects each array element down to that sub-property). `MaxItems` keeps the first N elements when the response root is a JSON array. `MaxLength` truncates the final result. Shaping order: project, cap, truncate. Malformed JSON passes through untouched.
 
   ```csharp
@@ -169,7 +169,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 - **API versioning.** URL-segment versioning (`Asp.Versioning` and the legacy `Microsoft.AspNetCore.Mvc.Versioning`) works out of the box. No changes to your controllers are required; see the [API versioning](#api-versioning) section below.
 - **Per-parameter descriptions.** XML `<param name="x">...</param>` doc comments on a `[McpTool]` action are emitted as `[Description]` on the generated tool's input parameters and surfaced in the MCP `inputSchema`, so agents see them alongside the type.
 - **Validation-constraint schema.** DataAnnotations on action or handler parameters (`[Range]`, `[StringLength]`, `[MinLength]`, `[MaxLength]`, `[RegularExpression]`, `[Required]`) are copied onto the generated tool's input parameters. The MCP SDK surfaces them as JSON Schema constraints (`minimum`, `maximum`, `minLength`, `maxLength`, `pattern`). No extra configuration is needed. See [Validation-constraint schema](#validation-constraint-schema).
-- **Tool `Title`.** `[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may show in their UI instead of the raw tool name. Without it, McpIt derives a title from the method name (inline-lambda tools get an empty title).
+- **Tool `Title`.** `[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may show in their UI instead of the raw tool name. Without it, McpIt derives a title from the method name, minus a trailing `Async` on `Task`/`ValueTask`-returning methods (inline-lambda tools get an empty title).
 - **OpenTelemetry spans.** McpIt emits spans from an `ActivitySource` named `"McpIt"` around every loopback call. Wire any OTel exporter with `.AddSource("McpIt")`; no extra packages needed.
 - **Source-generated body serialization.** Provide a `JsonSerializerContext` via `AddMcpEndpoints(o => o.SerializerOptions = ...)` to serialize request bodies without reflection at runtime. Omitting it falls back to reflective serialization. See [Native AOT](#native-aot) for what is and is not AOT-safe.
 - **Token-cost report.** The `mcp-token-report` tool measures what your tool list costs the model and can fail a CI build over a budget (see below).
@@ -434,7 +434,7 @@ Attribute-to-schema mapping:
 
 ## Tool Title
 
-`[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may display in their UI instead of the raw tool name. Without a `Title`, McpIt derives one from the method name in title case; inline-lambda tools get an empty title unless you set one. All generated tools emit `openWorldHint: false`.
+`[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may display in their UI instead of the raw tool name. Without a `Title`, McpIt derives one from the method name in title case (a trailing `Async` on a `Task`/`ValueTask`-returning method is dropped); inline-lambda tools get an empty title unless you set one. All generated tools emit `openWorldHint: false`.
 
 ```csharp
 [McpTool(Name = "getOrder", Title = "Get Order by ID")]

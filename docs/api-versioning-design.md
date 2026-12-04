@@ -131,6 +131,8 @@ folds the version in as a suffix:
 {camelCaseMethodName}_v{formattedVersion}
 ```
 
+(`camelCaseMethodName` drops a trailing `Async` when the method returns `Task`/`ValueTask`.)
+
 Dots in the version segment are replaced with underscores so the name is a valid
 identifier fragment:
 

@@ -41,9 +41,24 @@ public sealed record EndpointModel(
     int Priority = 0,
     // Names of tool input parameters with neither an XML <param> nor a [Description];
     // drives the MCPGEN005 discoverability lint.
-    EquatableArray<string> UndescribedParameters = default)
+    EquatableArray<string> UndescribedParameters = default,
+    // Set when the derived name/title dropped a trailing "Async" (issue #8): the name/title the
+    // tool falls back to if the stripped name collides with another tool's name. Null otherwise.
+    string? UnstrippedToolName = null,
+    string? UnstrippedTitle = null)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
+
+    // Reverts an Async-stripped name (and derived title) to the suffixed form after a collision.
+    public EndpointModel WithAsyncSuffixKept() => UnstrippedToolName is null
+        ? this
+        : this with
+        {
+            ToolName = UnstrippedToolName,
+            Title = UnstrippedTitle ?? Title,
+            UnstrippedToolName = null,
+            UnstrippedTitle = null
+        };
 
     public bool HasOutputShaping => OutputMaxLength.HasValue || OutputFields.Count > 0 || OutputMaxItems.HasValue;
 }

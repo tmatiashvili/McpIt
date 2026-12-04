@@ -1,4 +1,5 @@
 using System.Linq;
+using McpIt.Generator.Internal;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -18,14 +19,34 @@ public sealed class McpToolGenerator : IIncrementalGenerator
     {
         // -------------------------------------------------------------------
         // Pipeline 1: controller actions annotated with [McpTool] directly.
-        // Existing behavior; unchanged.
         // -------------------------------------------------------------------
-        var controllerModels = context.SyntaxProvider.ForAttributeWithMetadataName(
+        var rawControllerModels = context.SyntaxProvider.ForAttributeWithMetadataName(
                 fullyQualifiedMetadataName: AttributeMetadataName,
                 predicate: static (node, _) => node is MethodDeclarationSyntax,
                 transform: static (ctx, _) => ModelBuilder.Build(ctx))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!);
+
+        var rawMinimalApiModels = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                predicate: static (node, _) => IsMapMethodInvocation(node),
+                transform: static (ctx, ct) => BuildMinimalApiModel(ctx, ct))
+            .Where(static m => m is not null)
+            .Select(static (m, _) => m!);
+
+        // -------------------------------------------------------------------
+        // Async-suffix collisions (issue #8): a derived name drops a trailing "Async" on
+        // Task/ValueTask-returning methods, unless the stripped name equals another tool's name.
+        // That needs every tool's name, so each model is combined with the assembly-wide name
+        // table before emission (and before the catalog, so it agrees with the emitted tools).
+        // -------------------------------------------------------------------
+        var nameTable = rawControllerModels.Collect()
+            .Combine(rawMinimalApiModels.Collect())
+            .Select(static (pair, _) => new EquatableArray<ToolNameEntry>(
+                pair.Left.Concat(pair.Right).Select(static m => new ToolNameEntry(m.ToolName, m.UnstrippedToolName))));
+
+        var controllerModels = rawControllerModels.Combine(nameTable)
+            .Select(static (pair, _) => ModelBuilder.ResolveAsyncSuffix(pair.Left, pair.Right));
 
         context.RegisterSourceOutput(controllerModels, static (spc, model) =>
         {
@@ -75,12 +96,8 @@ public sealed class McpToolGenerator : IIncrementalGenerator
         //   - MapGroup prefix (variable):     var g = app.MapGroup("/api"); g.MapGet("/x", H)
         //   - Overloaded method groups: first candidate picked deterministically.
         // -------------------------------------------------------------------
-        var minimalApiModels = context.SyntaxProvider
-            .CreateSyntaxProvider(
-                predicate: static (node, _) => IsMapMethodInvocation(node),
-                transform: static (ctx, ct) => BuildMinimalApiModel(ctx, ct))
-            .Where(static m => m is not null)
-            .Select(static (m, _) => m!);
+        var minimalApiModels = rawMinimalApiModels.Combine(nameTable)
+            .Select(static (pair, _) => ModelBuilder.ResolveAsyncSuffix(pair.Left, pair.Right));
 
         context.RegisterSourceOutput(minimalApiModels, static (spc, model) =>
         {

@@ -52,7 +52,7 @@ Build and run. The tools are listed by `tools/list` at `/mcp`.
 
 ### How do I turn a controller action into an MCP tool?
 
-Put `[McpTool]` on the action. The tool name defaults to the camelCase method name; set `Name` to choose it. The XML `<summary>` becomes the tool description and each `<param>` becomes a parameter description. Placing `[McpTool]` on the controller class only sets defaults (for example `NamePrefix`) and does not expose anything on its own.
+Put `[McpTool]` on the action. The tool name defaults to the camelCase method name, without a trailing `Async` when the method returns `Task`/`ValueTask` (kept if dropping it would collide with another tool's name); set `Name` to choose it. The XML `<summary>` becomes the tool description and each `<param>` becomes a parameter description. Placing `[McpTool]` on the controller class only sets defaults (for example `NamePrefix`) and does not expose anything on its own.
 
 ### How do I turn a minimal-API endpoint into an MCP tool?
 

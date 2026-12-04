@@ -48,13 +48,21 @@ public static class ModelBuilder
         // variants distinct: the same action in separate per-version controllers would otherwise
         // derive the same name and collide at the MCP layer.
         var apiVersion = ResolveApiVersion(method);
-        var toolName = string.IsNullOrWhiteSpace(explicitName)
-            ? (string.IsNullOrWhiteSpace(namePrefix) ? string.Empty : namePrefix!) + ToCamelCase(method.Name)
-            : explicitName!;
-        // Only suffix a fully derived name; an explicit Name or NamePrefix means the author is
-        // taking control of naming (and disambiguation) themselves.
-        if (string.IsNullOrWhiteSpace(explicitName) && string.IsNullOrWhiteSpace(namePrefix) && apiVersion is not null)
-            toolName += "_v" + FormatVersionSegment(apiVersion).Replace('.', '_');
+        // A derived name drops a trailing "Async" on Task/ValueTask-returning methods (issue #8);
+        // the unstripped form is kept on the model as the fallback for a name collision.
+        var strippedMethodName = AsyncSuffix.StrippedName(method);
+        string DeriveName(string baseName)
+        {
+            var name = (string.IsNullOrWhiteSpace(namePrefix) ? string.Empty : namePrefix!) + ToCamelCase(baseName);
+            // Only suffix a fully derived name; an explicit Name or NamePrefix means the author is
+            // taking control of naming (and disambiguation) themselves.
+            if (string.IsNullOrWhiteSpace(namePrefix) && apiVersion is not null)
+                name += "_v" + FormatVersionSegment(apiVersion).Replace('.', '_');
+            return name;
+        }
+        var nameDerived = string.IsNullOrWhiteSpace(explicitName);
+        var toolName = nameDerived ? DeriveName(strippedMethodName ?? method.Name) : explicitName!;
+        var unstrippedToolName = nameDerived && strippedMethodName is not null ? DeriveName(method.Name) : null;
 
         var actionAllowDestructive = mcpAttr?.NamedArguments
             .FirstOrDefault(kv => kv.Key == "AllowDestructive").Value.Value is bool b && b;
@@ -82,9 +90,11 @@ public static class ModelBuilder
 
         var explicitTitle = mcpAttr?.NamedArguments
             .FirstOrDefault(kv => kv.Key == "Title").Value.Value as string;
-        var title = string.IsNullOrWhiteSpace(explicitTitle)
-            ? DeriveTitle(method.Name)
+        var titleDerived = string.IsNullOrWhiteSpace(explicitTitle);
+        var title = titleDerived
+            ? DeriveTitle(strippedMethodName ?? method.Name)
             : explicitTitle!;
+        var unstrippedTitle = titleDerived && unstrippedToolName is not null ? DeriveTitle(method.Name) : null;
 
         var requiredScope = mcpAttr?.NamedArguments
             .FirstOrDefault(kv => kv.Key == "RequiredScope").Value.Value as string;
@@ -129,7 +139,9 @@ public static class ModelBuilder
             Category: category,
             Keywords: new EquatableArray<string>(keywords),
             Priority: priority,
-            UndescribedParameters: new EquatableArray<string>(undescribed));
+            UndescribedParameters: new EquatableArray<string>(undescribed),
+            UnstrippedToolName: unstrippedToolName,
+            UnstrippedTitle: unstrippedTitle);
     }
 
     // Reads Category/Keywords/Priority from [McpTool]. Category on the controller class is a
@@ -735,9 +747,14 @@ public static class ModelBuilder
             .FirstOrDefault(kv => kv.Key == "Name").Value.Value as string;
         // toolNameHint is the route-derived fallback for lambda handlers; it is only used when
         // no explicit Name is provided.
-        var toolName = string.IsNullOrWhiteSpace(explicitName)
-            ? (toolNameHint ?? ToCamelCase(handler.Name))
+        // A named method-group handler drops a trailing "Async" on Task/ValueTask returns, like a
+        // controller action (issue #8); lambdas (toolNameHint set) have no meaningful name.
+        var strippedHandlerName = toolNameHint is null ? AsyncSuffix.StrippedName(handler) : null;
+        var nameDerived = string.IsNullOrWhiteSpace(explicitName);
+        var toolName = nameDerived
+            ? (toolNameHint ?? ToCamelCase(strippedHandlerName ?? handler.Name))
             : explicitName!;
+        var unstrippedToolName = nameDerived && strippedHandlerName is not null ? ToCamelCase(handler.Name) : null;
 
         var allowDestructive = mcpAttr.NamedArguments
             .FirstOrDefault(kv => kv.Key == "AllowDestructive").Value.Value is bool b && b;
@@ -748,9 +765,11 @@ public static class ModelBuilder
 
         var explicitTitle = mcpAttr.NamedArguments
             .FirstOrDefault(kv => kv.Key == "Title").Value.Value as string;
-        var title = string.IsNullOrWhiteSpace(explicitTitle)
-            ? DeriveTitle(handler.Name)
+        var titleDerived = string.IsNullOrWhiteSpace(explicitTitle);
+        var title = titleDerived
+            ? DeriveTitle(strippedHandlerName ?? handler.Name)
             : explicitTitle!;
+        var unstrippedTitle = titleDerived && unstrippedToolName is not null ? DeriveTitle(handler.Name) : null;
 
         var requiredScope = mcpAttr.NamedArguments
             .FirstOrDefault(kv => kv.Key == "RequiredScope").Value.Value as string;
@@ -793,6 +812,19 @@ public static class ModelBuilder
             Category: category,
             Keywords: new EquatableArray<string>(keywords),
             Priority: priority,
-            UndescribedParameters: new EquatableArray<string>(undescribed));
+            UndescribedParameters: new EquatableArray<string>(undescribed),
+            UnstrippedToolName: unstrippedToolName,
+            UnstrippedTitle: unstrippedTitle);
     }
+
+    /// <summary>
+    /// Applies the keep-suffix-on-collision rule (issue #8) to one tool against the name table of
+    /// every tool in the assembly: a tool whose derived name dropped "Async" reverts to the
+    /// suffixed name and title when the stripped name equals another tool's name.
+    /// </summary>
+    public static EndpointModel ResolveAsyncSuffix(
+        EndpointModel model, System.Collections.Generic.IEnumerable<ToolNameEntry> allTools) =>
+        AsyncSuffix.KeepsSuffix(model.ToolName, model.UnstrippedToolName, allTools)
+            ? model.WithAsyncSuffixKept()
+            : model;
 }

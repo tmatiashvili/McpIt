@@ -8,8 +8,8 @@ exposes nothing by itself.
 
 | Property | Purpose |
 |---|---|
-| `Name` | Tool name. Default: camelCase method name. Inline lambdas default to `{verb}_{route}`, e.g. `get_ping_name`. An explicit name disables the API-version suffix. |
-| `Title` | Display title clients may show. Default: method name in title case (empty for lambdas). |
+| `Name` | Tool name. Default: camelCase method name, minus a trailing `Async` on `Task`/`ValueTask` returns (kept if that would collide with another tool). Inline lambdas default to `{verb}_{route}`, e.g. `get_ping_name`. An explicit name disables the API-version suffix. |
+| `Title` | Display title clients may show. Default: method name in title case, `Async` suffix dropped as for `Name` (empty for lambdas). |
 | `AllowDestructive` | Required acknowledgement for POST/PUT/PATCH/DELETE; otherwise `MCPGEN002`. |
 | `RequiredScope` | OAuth scope the caller must have, checked before the loopback call. |
 | `NamePrefix` | Class-level prefix applied to the names of its actions' tools. |

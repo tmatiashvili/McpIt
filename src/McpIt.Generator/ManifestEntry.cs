@@ -18,4 +18,7 @@ public sealed record ManifestEntry(
     string Description,
     string HttpVerb,
     string Route,
-    EquatableArray<ManifestParamEntry> Parameters);
+    EquatableArray<ManifestParamEntry> Parameters,
+    // The suffixed fallback name when ToolName dropped a trailing "Async" (issue #8); used only
+    // to resolve name collisions before emission and never part of the fingerprint.
+    string? UnstrippedToolName = null);

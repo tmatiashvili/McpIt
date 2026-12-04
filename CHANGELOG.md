@@ -3,6 +3,29 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Derived tool names and titles no longer keep the `Async` suffix**
+  ([#8](https://github.com/tmatiashvili/McpIt/issues/8)). An action such as
+  `public async Task<IActionResult> GetCountriesAsync()` on a controller with
+  `[McpTool(NamePrefix = "catalogue_")]` was listed as `catalogue_getCountriesAsync` /
+  "Get Countries Async"; it is now `catalogue_getCountries` / "Get Countries", mirroring MVC's
+  `SuppressAsyncSuffixInActionNames`. Applies to controller actions and named minimal-API
+  handler methods.
+
+### Changed
+
+- A trailing `Async` is dropped from a **derived** tool name and title only when the method
+  returns `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`; a synchronous `ProcessAsync()` is
+  unchanged. An explicit `Name` or `Title` is used as written. If the stripped name would equal
+  another tool's name (e.g. `GetCountries()` next to `GetCountriesAsync()`), the stripped tool
+  keeps its `Async` suffix and title.
+- Affected tools are renamed in `tools/list`, the tool catalog and `McpItManifest.ToolNames`, so
+  `McpItManifest.AggregateHash` changes for them. Update clients that call these tools by name
+  and refresh any snapshot of the hash after upgrading.
+
 ## [1.5.1] - 2026-12-03
 
 ### Fixed

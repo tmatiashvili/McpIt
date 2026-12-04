@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using System.Xml.Linq;
@@ -17,7 +18,8 @@ namespace McpIt.Generator;
 /// this generator coexists with McpToolGenerator with no registration changes required.
 ///
 /// P3 fingerprint coverage (controller-action scenario):
-///   1. Tool name: explicit [McpTool(Name=...)] used verbatim; otherwise camelCase(method)
+///   1. Tool name: explicit [McpTool(Name=...)] used verbatim; otherwise camelCase(method), minus a
+///      trailing "Async" on Task/ValueTask returns unless that collides with another tool's name,
 ///      prefixed by class-level [McpTool(NamePrefix=...)] when present; suffix _vMAJOR[_MINOR]
 ///      appended when BOTH explicitName AND namePrefix are absent and an [ApiVersion] /
 ///      [MapToApiVersion] attribute can be resolved (mirrors ModelBuilder.Build naming exactly).
@@ -72,7 +74,16 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
             // into every assembly with no [McpTool] methods (including McpIt.dll itself) would
             // collide with the consumer's own generated McpItManifest (CS0436).
             if (entries.IsDefaultOrEmpty) return;
-            spc.AddSource("McpItManifest.g.cs", ManifestEmitter.Emit(entries));
+
+            // Keep the Async suffix where stripping it would collide with another tool's name,
+            // mirroring McpToolGenerator so the manifest names match the emitted tools (issue #8).
+            var table = entries.Select(static e => new ToolNameEntry(e.ToolName, e.UnstrippedToolName)).ToArray();
+            var resolved = entries
+                .Select(e => AsyncSuffix.KeepsSuffix(e.ToolName, e.UnstrippedToolName, table)
+                    ? e with { ToolName = e.UnstrippedToolName!, UnstrippedToolName = null }
+                    : e)
+                .ToImmutableArray();
+            spc.AddSource("McpItManifest.g.cs", ManifestEmitter.Emit(resolved));
         });
     }
 
@@ -101,14 +112,21 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
 
         var apiVersion = ResolveApiVersion(method);
 
-        var toolName = string.IsNullOrWhiteSpace(explicitName)
-            ? (string.IsNullOrWhiteSpace(namePrefix) ? string.Empty : namePrefix!) + ToCamelCase(method.Name)
-            : explicitName!;
-
-        // Only suffix a fully derived name; an explicit Name or NamePrefix means the author is
-        // taking control of naming (and disambiguation) themselves (mirrors ModelBuilder line 55).
-        if (string.IsNullOrWhiteSpace(explicitName) && string.IsNullOrWhiteSpace(namePrefix) && apiVersion is not null)
-            toolName += "_v" + FormatVersionSegment(apiVersion).Replace('.', '_');
+        // A derived name drops a trailing "Async" on Task/ValueTask-returning methods (issue #8);
+        // the unstripped form is the fallback used when the stripped name collides.
+        var strippedMethodName = AsyncSuffix.StrippedName(method);
+        string DeriveName(string baseName)
+        {
+            var name = (string.IsNullOrWhiteSpace(namePrefix) ? string.Empty : namePrefix!) + ToCamelCase(baseName);
+            // Only suffix a fully derived name; an explicit Name or NamePrefix means the author is
+            // taking control of naming (and disambiguation) themselves (mirrors ModelBuilder.Build).
+            if (string.IsNullOrWhiteSpace(namePrefix) && apiVersion is not null)
+                name += "_v" + FormatVersionSegment(apiVersion).Replace('.', '_');
+            return name;
+        }
+        var nameDerived = string.IsNullOrWhiteSpace(explicitName);
+        var toolName = nameDerived ? DeriveName(strippedMethodName ?? method.Name) : explicitName!;
+        var unstrippedToolName = nameDerived && strippedMethodName is not null ? DeriveName(method.Name) : null;
 
         var description = GetXmlSummary(method) ?? GetDescriptionAttribute(method) ?? string.Empty;
 
@@ -135,7 +153,8 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
             Description: description,
             HttpVerb: httpVerb,
             Route: route,
-            Parameters: new EquatableArray<ManifestParamEntry>(paramEntries));
+            Parameters: new EquatableArray<ManifestParamEntry>(paramEntries),
+            UnstrippedToolName: unstrippedToolName);
     }
 
     // ---------------------------------------------------------------------------

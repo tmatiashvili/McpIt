@@ -17,7 +17,7 @@ public class ManifestGeneratorTests
     // Mini test harness: runs only McpManifestGenerator.
     // -------------------------------------------------------------------------
 
-    private static GeneratorResult RunManifest(string source)
+    internal static GeneratorResult RunManifest(string source)
     {
         var parseOptions = new CSharpParseOptions(documentationMode: DocumentationMode.Parse);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: "Input.cs");

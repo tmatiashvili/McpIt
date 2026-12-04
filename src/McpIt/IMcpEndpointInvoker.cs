@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ModelContextProtocol.Protocol;
 
 namespace McpIt;
 
@@ -58,5 +59,44 @@ public interface IMcpEndpointInvoker
             ? null
             : JsonSerializer.Serialize(body, bodyType, McpItJson.WebDefaults);
         return InvokeAsync(httpMethod, relativePath, queryString, jsonBody, cancellationToken);
+    }
+
+    /// <summary>
+    /// Invokes the loopback endpoint and returns the MCP tool result the agent receives. Generated
+    /// tools call this member.
+    /// </summary>
+    /// <param name="httpMethod">The HTTP verb (GET, POST, etc.).</param>
+    /// <param name="relativePath">The path relative to the base address.</param>
+    /// <param name="queryString">Optional query string (without the leading <c>?</c>).</param>
+    /// <param name="body">The body object to serialize, or <c>null</c> when there is no body.</param>
+    /// <param name="bodyType">The declared <see cref="Type"/> of <paramref name="body"/>. When <c>null</c>, no body is sent.</param>
+    /// <param name="output">The tool's <c>[McpToolOutput]</c> shaping, or <c>null</c>.</param>
+    /// <param name="cancellationToken">The MCP request's cancellation token.</param>
+    /// <remarks>
+    /// <see cref="HttpClientMcpEndpointInvoker"/> returns a non-2xx answer as an error result with
+    /// status, reason and body (see <see cref="McpEndpointsOptions.ErrorDetail"/>). The default
+    /// implementation, used by custom invokers written before this member existed, calls the
+    /// object-body <c>InvokeAsync</c> overload and returns its text, shaped by
+    /// <paramref name="output"/>, as a successful result, as generated tools did before.
+    /// </remarks>
+    [RequiresUnreferencedCode(
+        "The default body-serialization path uses JsonSerializer.Serialize(object, Type) which is " +
+        "not trim safe. Set McpEndpointsOptions.SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free path in HttpClientMcpEndpointInvoker.")]
+    [RequiresDynamicCode(
+        "The default body-serialization path uses JsonSerializer.Serialize(object, Type) which " +
+        "requires dynamic code generation. Set McpEndpointsOptions.SerializerOptions with a " +
+        "source-generated JsonSerializerContext to use the reflection-free path in HttpClientMcpEndpointInvoker.")]
+    async Task<CallToolResult> InvokeToolAsync(
+        string httpMethod,
+        string relativePath,
+        string? queryString,
+        object? body,
+        Type? bodyType,
+        McpToolOutputShape? output,
+        CancellationToken cancellationToken = default)
+    {
+        var text = await InvokeAsync(httpMethod, relativePath, queryString, body, bodyType, cancellationToken).ConfigureAwait(false);
+        return McpToolResults.Text(output is null ? text : output.Apply(text));
     }
 }

@@ -4,7 +4,10 @@ using System.Text.Json.Serialization;
 using McpIt;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 
 namespace McpIt.IntegrationTests;
 
@@ -90,9 +93,12 @@ public class EndToEndToolInvocationTests : IClassFixture<WebApplicationFactory<P
             throw new InvalidOperationException($"Unexpected param {p.Name}:{p.ParameterType}"))
             .ToArray();
 
-        var task = (Task<string>)invokeMethod.Invoke(null, args)!;
-        return await task;
+        var task = (Task<CallToolResult>)invokeMethod.Invoke(null, args)!;
+        return TextOf(await task);
     }
+
+    private static string TextOf(CallToolResult result) =>
+        Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
 
     [Fact]
     public async Task Post_body_roundtrips_with_context_backed_serializer_options()
@@ -136,8 +142,8 @@ public class EndToEndToolInvocationTests : IClassFixture<WebApplicationFactory<P
             throw new InvalidOperationException($"Unexpected param {p.Name}:{p.ParameterType}"))
             .ToArray();
 
-        var task = (Task<string>)invokeMethod.Invoke(null, args)!;
-        return await task;
+        var task = (Task<CallToolResult>)invokeMethod.Invoke(null, args)!;
+        return TextOf(await task);
     }
 
     [Fact]
@@ -162,7 +168,7 @@ public class EndToEndToolInvocationTests : IClassFixture<WebApplicationFactory<P
             p.ParameterType == typeof(CancellationToken) ? (object)CancellationToken.None :
             throw new InvalidOperationException($"Unexpected param {p.Name}:{p.ParameterType}"))
             .ToArray();
-        var result = await (Task<string>)invokeMethod.Invoke(null, args)!;
+        var result = TextOf(await (Task<CallToolResult>)invokeMethod.Invoke(null, args)!);
 
         using var doc = JsonDocument.Parse(result);
         Assert.Equal("legacy-erp", doc.RootElement.GetProperty("source").GetString());
@@ -171,6 +177,38 @@ public class EndToEndToolInvocationTests : IClassFixture<WebApplicationFactory<P
             ["Katherine Johnson", "Margaret Hamilton"],
             doc.RootElement.GetProperty("customers").EnumerateArray().Select(e => e.GetString()!).ToArray());
     }
+
+    [Fact]
+    public async Task A_generated_tool_reports_an_endpoint_404_to_the_agent_as_an_error()
+    {
+        // tools/call through the sample's real /mcp endpoint. The loopback client is pointed at the
+        // in-memory test server through its documented name (McpEndpointsOptions.HttpClientName).
+        WebApplicationFactory<Program>? factory = null;
+        factory = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            services.AddHttpClient(McpEndpointsOptions.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => factory!.Server.CreateHandler())));
+        await using var _ = factory;
+        await using var mcp = await ConnectAsync(factory.CreateClient());
+
+        var found = await mcp.CallToolAsync("getOrder", new Dictionary<string, object?> { ["id"] = 1 });
+        var missing = await mcp.CallToolAsync("getOrder", new Dictionary<string, object?> { ["id"] = 999 });
+
+        Assert.NotEqual(true, found.IsError);
+        Assert.Contains("Ada Lovelace", TextOf(found));
+        Assert.True(missing.IsError);
+        Assert.StartsWith("HTTP 404 Not Found", TextOf(missing));
+    }
+
+    private static Task<McpClient> ConnectAsync(HttpClient http) =>
+        McpClient.CreateAsync(new HttpClientTransport(
+            new HttpClientTransportOptions
+            {
+                Endpoint = new Uri(http.BaseAddress!, "/mcp"),
+                TransportMode = HttpTransportMode.StreamableHttp,
+            },
+            http,
+            loggerFactory: null,
+            ownsHttpClient: false));
 
     [Fact]
     public async Task McpToolBody_tool_lists_a_body_argument_with_the_declared_schema()

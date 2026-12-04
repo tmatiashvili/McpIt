@@ -18,6 +18,7 @@ using System.Text.Json.Serialization;
 //      code path is IL2026/IL3050-clean when the consumer supplies a source-generated
 //      JsonSerializerContext via McpEndpointsOptions.SerializerOptions.
 //      NOTE: zero-config AOT is impossible; this test exercises the CONTEXT-BACKED path.
+//   5. McpToolResults.Create -- builds text, image, embedded-resource and isError tool results.
 
 // 1. OutputShaper.Shape: project an object to a subset of top-level fields.
 const string productJson =
@@ -85,6 +86,24 @@ var sampleBody = new AotBodySample("Widget Pro", 5);
 var bodyTypeInfo = bodyOpts.GetTypeInfo(typeof(AotBodySample));
 var bodyJson = JsonSerializer.Serialize(sampleBody, bodyTypeInfo);
 Console.WriteLine($"body-path:  {bodyJson}");
+
+// 5. Tool results (#17, #18): McpToolResults builds the CallToolResult a generated tool returns from
+//    the endpoint's answer (text, binary content blocks, isError results) without reflection.
+var resultOptions = new McpEndpointsOptions();
+var okText = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "application/json", Text = productJson },
+    new McpToolOutputShape(maxLength: null, fields: ["id"], maxItems: null), resultOptions);
+var image = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "image/png", Body = new byte[] { 0x89, 0x50, 0x4E, 0x47 } },
+    null, resultOptions);
+var pdf = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "application/pdf", RequestPath = "/r.pdf", Body = new byte[] { 0x25, 0x50 } },
+    null, resultOptions);
+var error = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 404, Text = "missing" }, null, resultOptions);
+Console.WriteLine(
+    $"results:    text={okText.Content[0].Type} image={image.Content[0].Type} pdf={pdf.Content[0].Type} " +
+    $"error={error.IsError} ({McpToolResults.FormatError(new McpEndpointResponse { StatusCode = 404 }, resultOptions)})");
 
 // Source-generated context covering the AotBodySample type used in section 4 above.
 // The [JsonSerializable] attribute triggers the STJ source generator at compile time,

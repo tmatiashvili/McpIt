@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 
 namespace McpIt;
 
@@ -29,13 +30,95 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     }
 
     /// <inheritdoc/>
-    public Task<string> InvokeAsync(
+    /// <remarks>
+    /// Returns the response body as text, whatever its status or content type, unless
+    /// <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> is on. Generated tools use
+    /// <see cref="InvokeToolAsync"/> instead, which reports failures and binary content properly.
+    /// </remarks>
+    public async Task<string> InvokeAsync(
         string httpMethod,
         string relativePath,
         string? queryString,
         string? jsonBody,
         CancellationToken cancellationToken = default)
-        => SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, cancellationToken);
+    {
+        var response = await SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, alwaysText: true, cancellationToken)
+            .ConfigureAwait(false);
+        ThrowIfConfigured(response);
+        return response.Text ?? string.Empty;
+    }
+
+    /// <summary>
+    /// Calls the endpoint and returns its answer (status, content type, body) without interpreting
+    /// it. <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> does not apply.
+    /// </summary>
+    public Task<McpEndpointResponse> SendAsync(
+        string httpMethod,
+        string relativePath,
+        string? queryString,
+        string? jsonBody,
+        CancellationToken cancellationToken = default)
+        => SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, alwaysText: false, cancellationToken);
+
+    /// <summary>
+    /// Serializes <paramref name="body"/> like the object-body <c>InvokeAsync</c> overload, calls the
+    /// endpoint and returns its answer without interpreting it.
+    /// </summary>
+    [RequiresUnreferencedCode(
+        "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
+        "McpEndpointsOptions.SerializerOptions has no TypeInfoResolver. Set SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free code path.")]
+    [RequiresDynamicCode(
+        "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
+        "McpEndpointsOptions.SerializerOptions has no TypeInfoResolver. Set SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free code path.")]
+    public Task<McpEndpointResponse> SendAsync(
+        string httpMethod,
+        string relativePath,
+        string? queryString,
+        object? body,
+        Type? bodyType,
+        CancellationToken cancellationToken = default)
+        => SendAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// A 2xx answer becomes a successful result, shaped by <paramref name="output"/>. A non-2xx answer
+    /// becomes an error result (<c>isError: true</c>) whose text follows
+    /// <see cref="McpEndpointsOptions.ErrorDetail"/>, or throws <see cref="McpEndpointInvocationException"/>
+    /// when <see cref="McpEndpointsOptions.ThrowOnUnsuccessfulResponse"/> is on. See
+    /// <see cref="McpToolResults.Create"/>.
+    /// </remarks>
+    [RequiresUnreferencedCode(
+        "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
+        "McpEndpointsOptions.SerializerOptions has no TypeInfoResolver. Set SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free code path.")]
+    [RequiresDynamicCode(
+        "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
+        "McpEndpointsOptions.SerializerOptions has no TypeInfoResolver. Set SerializerOptions with a source-generated " +
+        "JsonSerializerContext to use the reflection-free code path.")]
+    public async Task<CallToolResult> InvokeToolAsync(
+        string httpMethod,
+        string relativePath,
+        string? queryString,
+        object? body,
+        Type? bodyType,
+        McpToolOutputShape? output,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await SendAsync(httpMethod, relativePath, queryString, body, bodyType, cancellationToken)
+            .ConfigureAwait(false);
+        ThrowIfConfigured(response);
+        return McpToolResults.Create(response, output, _options);
+    }
+
+    private void ThrowIfConfigured(McpEndpointResponse response)
+    {
+        if (_options.ThrowOnUnsuccessfulResponse && !response.IsSuccessStatusCode)
+            throw new McpEndpointInvocationException(
+                response.HttpMethod, response.RequestUrl, response.StatusCode, response.Text ?? string.Empty,
+                McpToolResults.FormatError(response, _options));
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -55,13 +138,18 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         "Body serialization falls back to JsonSerializer.Serialize(object, Type) when " +
         "McpEndpointsOptions.SerializerOptions is null. Set SerializerOptions with a source-generated " +
         "JsonSerializerContext to use the reflection-free code path.")]
-    public async Task<string> InvokeAsync(
+    public Task<string> InvokeAsync(
         string httpMethod,
         string relativePath,
         string? queryString,
         object? body,
         Type? bodyType,
         CancellationToken cancellationToken = default)
+        => InvokeAsync(httpMethod, relativePath, queryString, SerializeBody(body, bodyType), cancellationToken);
+
+    [RequiresUnreferencedCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
+    [RequiresDynamicCode("See InvokeAsync(string, string, string?, object?, Type?, CancellationToken).")]
+    private string? SerializeBody(object? body, Type? bodyType)
     {
         string? jsonBody = null;
 
@@ -91,7 +179,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
             }
         }
 
-        return await SendCoreAsync(httpMethod, relativePath, queryString, jsonBody, cancellationToken);
+        return jsonBody;
     }
 
     /// <summary>
@@ -239,14 +327,17 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     }
 
     /// <summary>
-    /// Shared HTTP dispatch core. Both public <c>InvokeAsync</c> overloads funnel here after
-    /// body serialization. Preserves the Wave-2 OpenTelemetry activity instrumentation.
+    /// Shared HTTP dispatch core. Every public entry point funnels here after body serialization.
+    /// Preserves the Wave-2 OpenTelemetry activity instrumentation. With <paramref name="alwaysText"/>
+    /// the body is always decoded as text (the legacy string API); otherwise only textual media types
+    /// are (see <see cref="McpEndpointResponse.IsTextMediaType"/>).
     /// </summary>
-    private async Task<string> SendCoreAsync(
+    private async Task<McpEndpointResponse> SendCoreAsync(
         string httpMethod,
         string relativePath,
         string? queryString,
         string? jsonBody,
+        bool alwaysText,
         CancellationToken cancellationToken)
     {
         var baseUrl = ResolveBaseUrl();
@@ -291,16 +382,31 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         }
 
         using var _ = response;
-        var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var statusCode = (int)response.StatusCode;
+        activity?.SetTag("http.response.status_code", statusCode);
+        // Status Error when the call fails the tool (an error result or the configured exception);
+        // the legacy string API without ThrowOnUnsuccessfulResponse passes the body through as before.
+        if (!response.IsSuccessStatusCode && (!alwaysText || _options.ThrowOnUnsuccessfulResponse))
+            activity?.SetStatus(ActivityStatusCode.Error, $"HTTP {statusCode}");
 
-        activity?.SetTag("http.response.status_code", (int)response.StatusCode);
+        var mediaType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+        string? text = null;
+        ReadOnlyMemory<byte> bytes = default;
+        if (alwaysText || McpEndpointResponse.IsTextMediaType(mediaType))
+            text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        else
+            bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
 
-        if (_options.ThrowOnUnsuccessfulResponse && !response.IsSuccessStatusCode)
+        return new McpEndpointResponse
         {
-            activity?.SetStatus(ActivityStatusCode.Error, $"HTTP {(int)response.StatusCode}");
-            throw new McpEndpointInvocationException(httpMethod, url, (int)response.StatusCode, content);
-        }
-
-        return content;
+            HttpMethod = httpMethod,
+            RequestPath = "/" + path,
+            RequestUrl = url,
+            StatusCode = statusCode,
+            ReasonPhrase = response.ReasonPhrase,
+            MediaType = mediaType,
+            Text = text,
+            Body = bytes,
+        };
     }
 }

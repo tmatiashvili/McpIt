@@ -60,8 +60,10 @@ app.UseForwardedHeaders();                                 // before rate limiti
   before decoding. File names lose directory parts and control characters, but the endpoint must
   still treat `IFormFile.FileName` as untrusted. Minimal-API form handlers need
   `.DisableAntiforgery()` (the loopback call has no antiforgery token).
-- Slow endpoints: `options.Timeout` (default 100 s). A timed-out write may still commit; make slow
-  writes idempotent before letting agents retry them.
+- Slow endpoints: `options.Timeout` (default 100 s), or per tool `[McpTool(TimeoutSeconds = n)]`
+  (1.8.0+; capped by `options.Timeout`, so raise that or set `Timeout.InfiniteTimeSpan` for longer
+  values). A timed-out write may still commit; make slow writes idempotent before letting agents
+  retry them.
 
 ## Per-tool scope gate
 

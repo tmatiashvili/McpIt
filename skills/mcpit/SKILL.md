@@ -80,6 +80,9 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
      attributes: the agent sends `{ fileName, contentType, contentBase64 }` and the tool posts
      `multipart/form-data`. Raise `MaxUploadBytes` (default 10 MiB) only if the user needs larger
      files; minimal-API form handlers need `.DisableAntiforgery()`.
+   - For an endpoint that can take longer than the others (a slow supplier, a report export), set
+     `[McpTool(TimeoutSeconds = n)]` (1.8.0+). `McpEndpointsOptions.Timeout` (100 s by default)
+     still caps it, so raise that too for values above 100 s.
 
    Full attribute reference: [references/attributes.md](references/attributes.md).
 

@@ -263,6 +263,21 @@ builder.Services.AddMcpEndpoints(
     http => http.AddStandardResilienceHandler());   // the loopback client's IHttpClientBuilder
 ```
 
+**Per-tool timeout (1.8.0+).** One slow endpoint does not have to set the limit for every tool. `[McpTool(TimeoutSeconds = 300)]` limits that tool's loopback call; it works on controller actions, minimal-API handlers and lambdas, and on a controller class as the default for its actions (a positive action value wins). `0`, the default, means only `Timeout` applies; negative values are ignored. `Timeout` stays the upper bound, so a per-tool value above it never fires: to let a tool wait longer than 100 s, raise `Timeout` (or set it to `Timeout.InfiniteTimeSpan`) and give the faster tools their own limits.
+
+```csharp
+builder.Services.AddMcpEndpoints(o => o.Timeout = Timeout.InfiniteTimeSpan);
+
+[McpTool(TimeoutSeconds = 30)]                 // default for this controller's tools
+public class BookingsController : ControllerBase
+{
+    [HttpPost, McpTool(TimeoutSeconds = 300, AllowDestructive = true)]   // the slow supplier call
+    public Task<Booking> Book(BookingRequest request) => ...;
+}
+```
+
+When the per-tool limit elapses, the agent gets a tool error naming the call and the limit (`did not answer within 5 min (the tool's [McpTool(TimeoutSeconds)] limit)`) with the same may-still-complete warning. Cancelling the MCP request still cancels the call as a cancellation, not a timeout error. The value reaches the invoker as `McpToolOutputShape.Timeout`; a custom `IMcpEndpointInvoker` that relies on the default `InvokeToolAsync` gets the limit through the cancellation token it is passed. `TimeoutSeconds` is not part of the manifest hash.
+
 The loopback `HttpClient` is a typed client named `McpEndpointsOptions.HttpClientName`, so `services.AddHttpClient(McpEndpointsOptions.HttpClientName)` reaches it as well (delegating handlers, a primary handler, Polly).
 
 **A timeout or retry does not undo a write.** When a call times out, the endpoint keeps running: a booking or payment can commit after the agent was told the call failed, and an agent (or a retry handler) that tries again makes it twice. For tools marked `AllowDestructive`, set a `Timeout` longer than the endpoint takes, make the endpoint idempotent (an idempotency key, or a check for an existing record), and keep retry handlers to idempotent requests.

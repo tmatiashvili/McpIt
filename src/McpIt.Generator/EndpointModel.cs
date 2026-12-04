@@ -98,7 +98,10 @@ public sealed record EndpointModel(
     // The endpoint's success type, listed as the tool's outputSchema with the JSON answer returned
     // as structuredContent (issue #22). Null when the type is unknown or not an object/collection,
     // when [McpToolOutput] shaping is on, or with [McpTool(StructuredOutput = false)].
-    OutputSchemaInfo? OutputSchema = null)
+    OutputSchemaInfo? OutputSchema = null,
+    // [McpTool(TimeoutSeconds)] (#27): the per-tool loopback time limit, passed to the invoker as
+    // McpToolOutputShape.Timeout. Null when unset, zero or negative (McpEndpointsOptions.Timeout applies).
+    int? TimeoutSeconds = null)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 

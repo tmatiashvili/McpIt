@@ -152,7 +152,7 @@ Forwarding without a pinned `BaseAddress` throws at startup, because an auto-det
 
 ### What does the agent see when an endpoint fails or returns a file?
 
-A non-2xx answer becomes a tool error (`isError: true`) with text such as `HTTP 404 Not Found: {...}`. Set `AddMcpEndpoints(o => o.ErrorDetail = McpErrorDetail.Status)` to leave error bodies out, or `McpErrorDetail.None` to hide the status too. An image comes back as MCP image content, audio as audio content, and other binary types (PDF, Excel, `application/octet-stream`) as an embedded resource with a base64 blob, up to `MaxBinaryBytes` (1 MiB by default); larger files are described in one line instead. A loopback call that exceeds `Timeout` (100 s by default) returns an error saying the endpoint may still complete it.
+A non-2xx answer becomes a tool error (`isError: true`) with text such as `HTTP 404 Not Found: {...}`. Set `AddMcpEndpoints(o => o.ErrorDetail = McpErrorDetail.Status)` to leave error bodies out, or `McpErrorDetail.None` to hide the status too. An image comes back as MCP image content, audio as audio content, and other binary types (PDF, Excel, `application/octet-stream`) as an embedded resource with a base64 blob, up to `MaxBinaryBytes` (1 MiB by default); larger files are described in one line instead. A loopback call that exceeds `Timeout` (100 s by default) returns an error saying the endpoint may still complete it. Give one slow tool its own limit with `[McpTool(TimeoutSeconds = 300)]` (1.8.0+); `Timeout` stays the upper bound, so raise it too (or set `Timeout.InfiniteTimeSpan`).
 
 ### Can an agent call an endpoint that takes a file upload?
 

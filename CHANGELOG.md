@@ -3,6 +3,26 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Per-tool loopback timeout: `[McpTool(TimeoutSeconds = n)]`**
+  ([#27](https://github.com/tmatiashvili/McpIt/issues/27)). `McpEndpointsOptions.Timeout` applied
+  to every tool, so one slow endpoint forced a high limit on all of them. `TimeoutSeconds` limits
+  one tool's loopback call. It works on controller actions, minimal-API handlers and inline
+  lambdas, and on a controller class as the default for its actions (a positive action value
+  wins). `0` (the default) and negative values leave only `Timeout`. The generator passes the value
+  as the new `McpToolOutputShape.Timeout` (`TimeSpan?`, init-only), so `IMcpEndpointInvoker` keeps
+  its signature. `HttpClientMcpEndpointInvoker`, and the default `InvokeToolAsync` that custom
+  invokers inherit, apply it through a `CancellationTokenSource` linked to the MCP request's token.
+  When it elapses the agent gets a tool error that names the call and the tool's limit and warns
+  that the endpoint may still complete. Cancelling the MCP request still surfaces as a
+  cancellation. `Timeout` (the `HttpClient` timeout) stays the upper bound: set it to
+  `Timeout.InfiniteTimeSpan` or a larger value to let per-tool values above 100 s take effect.
+  When it cuts off a tool with a longer limit, its error now says so. `TimeoutSeconds` is not part
+  of the manifest hash.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

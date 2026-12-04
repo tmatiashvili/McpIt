@@ -198,7 +198,7 @@ It reads any MCP server (or a saved `tools/list` JSON), prints per-tool and tota
 
 Not fully yet. The `McpIt` runtime library is marked `IsAotCompatible` and builds with trim and AOT analyzer warnings treated as errors. But every generated tool (GET included) calls `IMcpEndpointInvoker.InvokeAsync(..., object?, Type?, ...)`, which is annotated `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, so your app gets IL2026/IL3050 warnings under trim or AOT analysis. `AddControllers()` (MVC) is not AOT-compatible either.
 
-What helps today: supply a source-generated `JsonSerializerContext` through `AddMcpEndpoints(o => o.SerializerOptions = ...)` so request bodies are serialized without reflection at runtime. The repository also has a manual AOT publish script (`benchmarks/aot-publish-smoke.sh`); it is not run by CI.
+What helps today: supply a source-generated `JsonSerializerContext` through `AddMcpEndpoints(o => o.SerializerOptions = ...)` so request bodies are serialized without reflection at runtime. Start the options from `JsonSerializerDefaults.Web` to keep the camelCase names the tool schema shows. Options without a `TypeInfoResolver` also work, through reflection; with reflection disabled, `AddMcpEndpoints` throws at startup until you set one. The repository also has a manual AOT publish script (`benchmarks/aot-publish-smoke.sh`); it is not run by CI.
 
 ### Does it work with API versioning?
 

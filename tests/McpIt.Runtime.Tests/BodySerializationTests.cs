@@ -181,6 +181,39 @@ public class BodySerializationTests
     }
 
     [Fact]
+    public async Task Options_without_a_TypeInfoResolver_fall_back_to_reflection_instead_of_throwing()
+    {
+        // #12: the natural way to change naming is new JsonSerializerOptions(...) with no resolver.
+        // GetTypeInfo used to throw NotSupportedException on every body call.
+        var handler = new CapturingHandler();
+        var options = new McpEndpointsOptions
+        {
+            SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web),
+        };
+        var invoker = MakeInvoker(new HttpClient(handler), options);
+
+        await invoker.InvokeAsync("POST", "notes", null, (object?)new OrderNote("x", 1), typeof(OrderNote), CancellationToken.None);
+        await invoker.InvokeAsync("POST", "notes", null, (object?)new OrderNote("y", 2), typeof(OrderNote), CancellationToken.None);
+
+        Assert.Equal("{\"note\":\"y\",\"priority\":2}", handler.LastBody);
+    }
+
+    [Fact]
+    public async Task Options_without_a_TypeInfoResolver_keep_their_own_naming_policy()
+    {
+        var handler = new CapturingHandler();
+        var options = new McpEndpointsOptions
+        {
+            SerializerOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.KebabCaseUpper },
+        };
+        var invoker = MakeInvoker(new HttpClient(handler), options);
+
+        await invoker.InvokeAsync("POST", "notes", null, (object?)new OrderNote("x", 1), typeof(OrderNote), CancellationToken.None);
+
+        Assert.Equal("{\"NOTE\":\"x\",\"PRIORITY\":1}", handler.LastBody);
+    }
+
+    [Fact]
     public async Task String_body_overload_still_works_unchanged()
     {
         // Verifies the pre-existing string-body InvokeAsync is unaffected by the refactor.

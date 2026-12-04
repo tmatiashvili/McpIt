@@ -21,7 +21,9 @@ public static class ServiceCollectionExtensions
     /// surface non-2xx responses as <see cref="McpEndpointInvocationException"/>.
     /// </param>
     /// <exception cref="InvalidOperationException">
-    /// Header forwarding is configured without a pinned <see cref="McpEndpointsOptions.BaseAddress"/>.
+    /// Header forwarding is configured without a pinned <see cref="McpEndpointsOptions.BaseAddress"/>,
+    /// or <see cref="McpEndpointsOptions.SerializerOptions"/> has no <c>TypeInfoResolver</c> while
+    /// reflection-based JSON serialization is disabled (Native AOT).
     /// </exception>
     public static IServiceCollection AddMcpEndpoints(
         this IServiceCollection services,
@@ -41,6 +43,12 @@ public static class ServiceCollectionExtensions
                 "explicit McpEndpointsOptions.BaseAddress. Host auto-detection reads the client-controlled " +
                 "Host header, so a spoofed host could receive the forwarded credentials. Set " +
                 "options.BaseAddress to the host you trust (e.g. new Uri(\"https://localhost:5001/\")).");
+
+        // A SerializerOptions without a TypeInfoResolver falls back to reflection-based metadata (#12).
+        // When reflection is disabled (Native AOT), that fallback cannot work: fail at startup with the
+        // fix instead of on the first tool call.
+        if (options.SerializerOptions is { TypeInfoResolver: null } && !System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault)
+            throw new InvalidOperationException(McpItJson.MissingResolverMessage(null));
 
         services.AddHttpContextAccessor();
         services.AddSingleton(options);

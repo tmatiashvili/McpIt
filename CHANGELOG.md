@@ -19,6 +19,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   `new JsonSerializerOptions(JsonSerializerDefaults.Web)` (the sample and README now do). An app
   that relies on PascalCase bodies can set its own options with no naming policy.
 
+### Fixed
+
+- **`SerializerOptions` without a `TypeInfoResolver` no longer makes every body tool call throw**
+  ([#12](https://github.com/tmatiashvili/McpIt/issues/12)). Setting
+  `o.SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)` to change naming
+  built and started, then failed each call with a body with
+  `NotSupportedException: JsonTypeInfo metadata ... TypeInfoResolver of type '<null>'`, which the
+  agent saw only as "An error occurred invoking". Options without a resolver now fall back to
+  reflection-based metadata with your settings, as `JsonSerializer` does; options with a
+  source-generated context keep the reflection-free path. Where reflection-based serialization is
+  disabled (Native AOT), `AddMcpEndpoints` throws at startup with a message naming
+  `TypeInfoResolver` instead of failing on the first call. The `SerializerOptions` XML doc and the
+  README say when a resolver is required.
+
 ## [1.6.1] - 2026-12-04
 
 ### Added

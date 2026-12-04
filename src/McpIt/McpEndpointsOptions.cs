@@ -94,6 +94,14 @@ public sealed class McpEndpointsOptions
     /// you supply are used as they are, so start from <c>JsonSerializerDefaults.Web</c> to keep
     /// camelCase; <c>new JsonSerializerOptions()</c> sends PascalCase names.
     /// </para>
+    /// <para>
+    /// A <c>TypeInfoResolver</c> is optional. With one (a source-generated context), bodies are
+    /// serialized through <c>GetTypeInfo</c> without reflection. Without one, McpIt falls back to
+    /// reflection-based metadata (<c>DefaultJsonTypeInfoResolver</c>) with your settings, as
+    /// <c>JsonSerializer</c> does. In an app where reflection-based serialization is disabled
+    /// (Native AOT, <c>JsonSerializerIsReflectionEnabledByDefault=false</c>) the resolver is required,
+    /// and <c>AddMcpEndpoints</c> throws at startup when it is missing.
+    /// </para>
     /// </summary>
     /// <remarks>
     /// The request body is the only place McpIt serializes user data outbound. All other runtime paths

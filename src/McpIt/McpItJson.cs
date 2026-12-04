@@ -12,4 +12,14 @@ internal static class McpItJson
     /// Used when <see cref="McpEndpointsOptions.SerializerOptions"/> is <c>null</c>.
     /// </summary>
     internal static readonly JsonSerializerOptions WebDefaults = new(JsonSerializerDefaults.Web);
+
+    /// <summary>Error text for a body that cannot be serialized because reflection is disabled.</summary>
+    internal static string MissingResolverMessage(System.Type? bodyType) =>
+        "McpIt cannot serialize the loopback request body" +
+        (bodyType is null ? "" : " of type '" + bodyType.FullName + "'") +
+        ": reflection-based JSON serialization is disabled in this app (Native AOT or " +
+        "JsonSerializerIsReflectionEnabledByDefault=false) and McpEndpointsOptions.SerializerOptions " +
+        "has no TypeInfoResolver. Set SerializerOptions.TypeInfoResolver to a source-generated " +
+        "JsonSerializerContext that has a [JsonSerializable] entry for every request-body type, e.g. " +
+        "new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = MyJsonContext.Default }.";
 }

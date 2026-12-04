@@ -530,6 +530,8 @@ internal partial class SampleJsonContext : JsonSerializerContext { }
 
 When `SerializerOptions` is set, the loopback request-body path calls `GetTypeInfo(bodyType)` instead of reflective `JsonSerializer.Serialize`. Omitting `SerializerOptions` falls back to reflective serialization (the zero-config default) with `JsonSerializerDefaults.Web`, so bodies are sent in camelCase, the names the tool's input schema shows. Options you supply are used as they are: start from `JsonSerializerDefaults.Web` (as above) to keep camelCase, or set your own naming policy. `SerializerOptions` is also the way to change body naming or converters when AOT is not a concern.
 
+A `TypeInfoResolver` is optional. `o.SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web) { ... }` without one serializes bodies with reflection-based metadata and your settings, as `JsonSerializer` does. A source-generated context is required only where reflection-based serialization is disabled (Native AOT, `JsonSerializerIsReflectionEnabledByDefault=false`); there `AddMcpEndpoints` throws at startup if the resolver is missing.
+
 ---
 
 ## Tool-manifest integrity hash

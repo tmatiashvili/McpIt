@@ -67,4 +67,11 @@ early in the pipeline. See [auth-and-security.md](auth-and-security.md).
 Not supported for apps with generated tools yet: generated tools call an invoker marked
 `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` (IL2026/IL3050), and MVC is not AOT-
 compatible. A `JsonSerializerContext` via `AddMcpEndpoints(o => o.SerializerOptions = ...)` keeps
-request-body serialization off the reflection path.
+request-body serialization off the reflection path. Start the options from
+`new JsonSerializerOptions(JsonSerializerDefaults.Web)` so bodies keep camelCase names.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Endpoint gets PascalCase body properties (McpIt 1.6.1 and earlier) | Bodies used bare STJ defaults | Upgrade (bodies use `JsonSerializerDefaults.Web` when `SerializerOptions` is unset) or set `SerializerOptions` from `JsonSerializerDefaults.Web` |
+| `NotSupportedException: JsonTypeInfo metadata ... TypeInfoResolver of type '<null>'` (1.6.1 and earlier) | `SerializerOptions` set without a `TypeInfoResolver` | Upgrade (falls back to reflection) or set `TypeInfoResolver` |
+| `AddMcpEndpoints` throws "reflection-based JSON serialization is disabled" | Native AOT app, `SerializerOptions` without a resolver | Set `TypeInfoResolver` to a `JsonSerializerContext` listing every body type |

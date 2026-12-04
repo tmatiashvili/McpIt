@@ -66,12 +66,19 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
 
         if (body is not null && bodyType is not null)
         {
-            if (_options.SerializerOptions is { } serOpts)
+            if (_options.SerializerOptions is { TypeInfoResolver: not null } serOpts)
             {
                 // AOT-clean path: user supplied a JsonSerializerContext-backed options instance.
                 // JsonSerializerOptions.GetTypeInfo and JsonSerializer.Serialize(object?, JsonTypeInfo)
                 // carry no [RequiresUnreferencedCode] / [RequiresDynamicCode] attributes.
                 jsonBody = SerializeBodyWithOptions(body, bodyType, serOpts);
+            }
+            else if (_options.SerializerOptions is { } optionsWithoutResolver)
+            {
+                // Options without a TypeInfoResolver (typically set only to change naming): GetTypeInfo
+                // would throw NotSupportedException, so use reflection-based metadata with the user's
+                // settings, as JsonSerializer itself does (#12).
+                jsonBody = SerializeBodyReflective(body, bodyType, optionsWithoutResolver);
             }
             else
             {
@@ -79,7 +86,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
                 // so the rest of this class (and the McpIt project with IsAotCompatible=true)
                 // stays analyzer-clean. The outer method is also annotated (IL2046 compliance),
                 // so calling the annotated helper here produces no additional diagnostic.
-                jsonBody = SerializeBodyReflective(body, bodyType);
+                jsonBody = SerializeBodyReflective(body, bodyType, McpItJson.WebDefaults);
             }
         }
 
@@ -102,9 +109,12 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
 
     /// <summary>
     /// Reflective serialization fallback used when <see cref="McpEndpointsOptions.SerializerOptions"/>
-    /// is not configured. Isolated here so the enclosing class and all other methods stay
-    /// analyzer-clean under IsAotCompatible=true. This method is only reached at runtime when the
-    /// consumer has not supplied a source-generated <c>JsonSerializerContext</c>.
+    /// is not configured, or is configured without a <c>TypeInfoResolver</c>. Isolated here so the
+    /// enclosing class and all other methods stay analyzer-clean under IsAotCompatible=true. This
+    /// method is only reached at runtime when the consumer has not supplied a source-generated
+    /// <c>JsonSerializerContext</c>. When reflection-based serialization is disabled
+    /// (<c>JsonSerializerIsReflectionEnabledByDefault=false</c>, the Native-AOT default) it throws an
+    /// <see cref="InvalidOperationException"/> that names the fix instead of STJ's generic error.
     /// </summary>
     [RequiresUnreferencedCode(
         "Reflective JsonSerializer.Serialize(object, Type) may fail under trimming. " +
@@ -114,8 +124,12 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         "Reflective JsonSerializer.Serialize(object, Type) requires dynamic code generation. " +
         "Set McpEndpointsOptions.SerializerOptions with a source-generated JsonSerializerContext " +
         "to eliminate this code path entirely.")]
-    private static string SerializeBodyReflective(object body, Type bodyType)
-        => JsonSerializer.Serialize(body, bodyType, McpItJson.WebDefaults);
+    private static string SerializeBodyReflective(object body, Type bodyType, JsonSerializerOptions serOpts)
+    {
+        if (!JsonSerializer.IsReflectionEnabledByDefault)
+            throw new InvalidOperationException(McpItJson.MissingResolverMessage(bodyType));
+        return JsonSerializer.Serialize(body, bodyType, serOpts);
+    }
 
     /// <summary>
     /// Copies the configured allowlist of headers (plus <c>Authorization</c> when

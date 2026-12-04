@@ -642,6 +642,31 @@ builder.Services.AddMcpServer()
     .WithToolSearch(McpItToolCatalog.Tools);
 ```
 
+A tool without a description is ranked on words taken from its HTTP verb, route segments and parameter names (`reservationNumber` counts as "reservation" and "number"; DELETE adds "delete" and "remove"). That text is used for ranking only and never shown to clients. Matching stays lexical: add `Keywords` for true synonyms such as "booking" for a reservations endpoint.
+
+**Search-only mode for large APIs (unreleased).** By default `tools/list` still returns every tool, so `search_tools` saves no tokens: ~150 tools can cost ~45k tokens before the first call. In search-only mode `tools/list` returns only `search_tools`, the tools you pin, and any tool that is not in the catalog (hand-written tools, for example). Each `search_tools` result then carries the tool's full `inputSchema`, and `tools/call` keeps accepting every tool by name:
+
+```csharp
+builder.Services.AddMcpServer()
+    .WithHttpTransport(o => o.Stateless = true)
+    .WithToolsFromAssembly()
+    .WithToolSearch(McpItToolCatalog.Tools, o =>
+    {
+        o.Mode = ToolSearchMode.SearchOnly;
+        o.AlwaysListed.Add("getProfile");   // catalog tools the agent needs on every task
+        o.EnableCallTool = true;            // optional call_tool(name, arguments) meta-tool
+    });
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `Mode` | `ListAll` | `SearchOnly` hides the catalog tools from `tools/list` and adds `inputSchema` to search results. |
+| `AlwaysListed` | empty | Catalog tool names kept in `tools/list` in search-only mode. A name that is not in the catalog throws at startup. |
+| `EnableCallTool` | `false` | Adds `call_tool(name, arguments)` for clients that only call tools they saw in `tools/list`. |
+| `CallToolName` | `call_tool` | Renames that meta-tool. |
+
+`call_tool` does not invoke the target itself: a request filter placed first in the server's `tools/call` pipeline rewrites the request into a call of the named tool, so your other request filters, `RequiredScope` gates, tracing and logging see the real tool. Hiding uses a `tools/list` request filter too; hidden tools stay registered. The list is the same for every session: the dynamic variant (adding found tools to a session's list with `notifications/tools/list_changed`) is not implemented.
+
 **Discovery documents.** Let agents and crawlers find your MCP server before they connect. `MapMcpDiscovery` builds three documents once at startup from the same catalog:
 
 ```csharp

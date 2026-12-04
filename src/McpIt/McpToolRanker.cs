@@ -17,6 +17,12 @@ namespace McpIt;
 /// the query's intent ("delete" favors DELETE, "list" favors GET, ...).
 /// </para>
 /// <para>
+/// A tool without a description is ranked on text synthesized from its HTTP verb ("find",
+/// "show" for GET; "remove" for DELETE; ...), route segments and parameter names, so endpoints
+/// without a <c>&lt;summary&gt;</c> are still found. The synthesized text is used for ranking
+/// only; the descriptor and <c>search_tools</c> results keep the description null.
+/// </para>
+/// <para>
 /// Matching is lexical. Plurals and common verb endings are folded ("orders", "ordered" and
 /// "ordering" all match "order") and a query word also matches longer words it prefixes
 /// ("cancel" matches "cancellation"), but typos and true synonyms are out of scope; declare
@@ -295,7 +301,12 @@ public sealed class McpToolIndex
 
             length += AddText(weighted, scratch, tool.Title, TitleWeight);
             length += AddText(weighted, scratch, tool.Category, CategoryWeight);
-            length += AddText(weighted, scratch, tool.Description, DescriptionWeight);
+            // No declared description (many endpoints have no <summary>): rank on text built
+            // from the HTTP verb, route and parameter names instead, at description weight. It is
+            // used for ranking only and never shown to clients.
+            length += AddText(weighted, scratch,
+                string.IsNullOrWhiteSpace(tool.Description) ? SynthesizeDescription(tool) : tool.Description,
+                DescriptionWeight);
             length += AddText(weighted, scratch, tool.Route, RouteWeight);
 
             scratch.Clear();
@@ -473,6 +484,30 @@ public sealed class McpToolIndex
         }
         return lo;
     }
+
+    /// <summary>
+    /// Ranking text for a tool without a description: words for its HTTP verb ("get find show
+    /// list" for GET, "delete remove" for DELETE, ...), then its route template and parameter
+    /// names, which the tokenizer splits on camelCase, kebab-case and route separators.
+    /// </summary>
+    internal static string SynthesizeDescription(McpToolDescriptor tool)
+    {
+        var sb = new StringBuilder();
+        sb.Append(VerbWords(tool.HttpMethod)).Append(' ').Append(tool.Route);
+        foreach (var p in tool.Parameters)
+            sb.Append(' ').Append(p);
+        return sb.ToString();
+    }
+
+    private static string VerbWords(string? method) => method?.ToUpperInvariant() switch
+    {
+        "GET" => "get find show list",
+        "POST" => "create add submit",
+        "PUT" => "update change replace",
+        "PATCH" => "update change modify",
+        "DELETE" => "delete remove",
+        _ => string.Empty,
+    };
 
     private static double AddText(Dictionary<string, double> weighted, List<string> scratch, string? text, double weight)
     {

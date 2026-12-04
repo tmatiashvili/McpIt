@@ -33,6 +33,7 @@ public sealed class McpToolSearchTool : McpServerTool
 
     private readonly McpToolIndex _index;
     private readonly int _maxResults;
+    private readonly bool _searchOnly;
 
     /// <summary>Creates the meta-tool over a prebuilt index.</summary>
     /// <param name="index">The catalog to search.</param>
@@ -54,12 +55,13 @@ public sealed class McpToolSearchTool : McpServerTool
 
         _index = index;
         _maxResults = options.MaxResults;
+        _searchOnly = options.Mode == ToolSearchMode.SearchOnly;
 
         ProtocolTool = new Tool
         {
             Name = options.ToolName,
             Title = "Search tools",
-            Description = options.Description ?? DefaultDescription(index.Count),
+            Description = options.Description ?? DefaultDescription(index.Count, options),
             InputSchema = BuildInputSchema(_maxResults),
             Annotations = new ToolAnnotations
             {
@@ -98,7 +100,10 @@ public sealed class McpToolSearchTool : McpServerTool
         if (args!.TryGetValue("limit", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var parsed))
             limit = parsed;
 
-        return new ValueTask<CallToolResult>(Text(Search(query, limit), isError: false));
+        // Search-only mode: the agent has not seen the tools in tools/list, so each result
+        // carries the registered tool's inputSchema.
+        var registered = _searchOnly ? request.Server?.ServerOptions.ToolCollection : null;
+        return new ValueTask<CallToolResult>(Text(Search(query, limit, registered), isError: false));
     }
 
     /// <summary>
@@ -109,7 +114,21 @@ public sealed class McpToolSearchTool : McpServerTool
     /// <param name="query">A plain-language description of the task.</param>
     /// <param name="limit">Number of results; clamped to 1..<see cref="McpToolSearchOptions.MaxResults"/>.
     /// Null uses <see cref="McpToolSearchOptions.MaxResults"/>.</param>
-    public string Search(string query, int? limit = null)
+    public string Search(string query, int? limit = null) => Search(query, limit, tools: null);
+
+    /// <summary>
+    /// Runs a search like <see cref="Search(string, int?)"/>, and adds to each result the
+    /// <c>inputSchema</c> of the tool with the same name in <paramref name="tools"/>, so the
+    /// caller can invoke it without having seen it in <c>tools/list</c>. Results whose tool is
+    /// not in <paramref name="tools"/> carry no <c>inputSchema</c>. In
+    /// <see cref="ToolSearchMode.SearchOnly"/> mode the meta-tool passes the server's
+    /// <c>McpServerOptions.ToolCollection</c> here.
+    /// </summary>
+    /// <param name="query">A plain-language description of the task.</param>
+    /// <param name="limit">Number of results; clamped to 1..<see cref="McpToolSearchOptions.MaxResults"/>.
+    /// Null uses <see cref="McpToolSearchOptions.MaxResults"/>.</param>
+    /// <param name="tools">The tools registered on the server, or null to leave schemas out.</param>
+    public string Search(string query, int? limit, McpServerPrimitiveCollection<McpServerTool>? tools)
     {
         var top = Math.Clamp(limit ?? _maxResults, 1, _maxResults);
         var matches = _index.Search(query, top);
@@ -137,6 +156,11 @@ public sealed class McpToolSearchTool : McpServerTool
                 foreach (var p in tool.Parameters ?? [])
                     writer.WriteStringValue(p);
                 writer.WriteEndArray();
+                if (tools is not null && tools.TryGetPrimitive(tool.Name, out var registered))
+                {
+                    writer.WritePropertyName("inputSchema");
+                    registered.ProtocolTool.InputSchema.WriteTo(writer);
+                }
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -152,13 +176,28 @@ public sealed class McpToolSearchTool : McpServerTool
         IsError = isError ? true : null,
     };
 
-    private static string DefaultDescription(int toolCount) =>
-        $"Find the right tool for a task among this server's {toolCount} tools. Call this FIRST " +
-        "whenever you are unsure which tool fits the user's request, instead of guessing from names. " +
-        "Pass the task in plain words (e.g. \"cancel an order\", \"list unpaid invoices\", \"who bought this\"); " +
-        "you get the best-matching tools ranked by relevance, with their parameters and whether they " +
-        "are read-only or destructive. Then call the chosen tool directly. Matching is by keyword " +
-        "(no typo correction): if nothing fits, retry with synonyms or fewer words.";
+    private static string DefaultDescription(int toolCount, McpToolSearchOptions options)
+    {
+        const string Examples =
+            "Pass the task in plain words (e.g. \"cancel an order\", \"list unpaid invoices\", \"who bought this\"); ";
+        const string Matching =
+            "Matching is by keyword (no typo correction): if nothing fits, retry with synonyms or fewer words.";
+
+        if (options.Mode != ToolSearchMode.SearchOnly)
+            return $"Find the right tool for a task among this server's {toolCount} tools. Call this FIRST " +
+                "whenever you are unsure which tool fits the user's request, instead of guessing from names. " +
+                Examples +
+                "you get the best-matching tools ranked by relevance, with their parameters and whether they " +
+                "are read-only or destructive. Then call the chosen tool directly. " + Matching;
+
+        var call = options.EnableCallTool
+            ? $"Call the chosen tool directly by its name, or through {options.CallToolName}(name, arguments) if you can only call listed tools. "
+            : "Then call the chosen tool directly by its name, even though it is not in the tool list. ";
+        return $"This server has {toolCount} tools; most are not listed, so call this FIRST to find the " +
+            "one for the task instead of guessing. " + Examples +
+            "you get the best-matching tools ranked by relevance, each with its inputSchema (the " +
+            "arguments it takes) and whether it is read-only or destructive. " + call + Matching;
+    }
 
     // Hand-built JSON Schema: no reflection-based schema generation (AOT/trim safe).
     private static JsonElement BuildInputSchema(int maxResults)

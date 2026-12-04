@@ -120,6 +120,10 @@ When an API exposes more than a dozen or so tools, help the agent find the right
 - Tag tools with `Category`, `Keywords` (synonyms users might say) and `Priority`.
 - Register the offline `search_tools` meta-tool:
   `.WithToolsFromAssembly().WithToolSearch(McpIt.Generated.McpItToolCatalog.Tools)`.
+- For large APIs (roughly 50+ tools), stop `tools/list` from returning every tool:
+  `.WithToolSearch(McpItToolCatalog.Tools, o => { o.Mode = ToolSearchMode.SearchOnly; o.AlwaysListed.Add("getProfile"); o.EnableCallTool = true; })`.
+  `tools/list` then shows only `search_tools`, `call_tool`, pinned and non-catalog tools; search
+  results carry each tool's `inputSchema`, and every tool stays callable by name (unreleased).
 - Serve discovery documents (`/llms.txt`, MCP Server Card, `/.well-known/ai-catalog.json`) with
   `app.MapMcpDiscovery(McpItToolCatalog.Tools, o => { o.ServerName = "com.example/orders"; ... })`.
 

@@ -3,6 +3,41 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Upload files by resource URI through an app-provided resolver**
+  ([#30](https://github.com/tmatiashvili/McpIt/issues/30)). A large file no longer has to pass
+  through the model's context as base64: `McpFileArgument.ResourceUri` names it instead, and
+  `McpEndpointsOptions.FileResolver` (a `McpFileResolver` delegate:
+  `(Uri, McpFileResolveContext, CancellationToken) => ValueTask<McpResolvedFile?>`) reads it.
+  McpIt never fetches a URI itself: with no resolver (the default) a `resourceUri` is a tool error
+  saying resource URIs are not enabled, and the resolver is the allow-list that must refuse
+  anything it does not serve (SSRF). Exactly one of `contentBase64` and `resourceUri` must be
+  given; both are optional in the schema, since a schema generated from a .NET type cannot say
+  "one of", and a call with both or neither fails with a tool error. Resolved content counts
+  toward `MaxUploadBytes`, is read at most one byte past the limit (a declared `Length` over it
+  fails before reading) and goes into the multipart part without base64. Each file has
+  `McpEndpointsOptions.FileResolveTimeout` (default 30 s). A resolver exception becomes a fixed
+  "could not be read" tool error without its message; an `McpException` it throws passes through.
+  `McpFormBody.ToMultipartContentAsync(options, httpContext, ct)` builds the body with the
+  resolver; `HttpClientMcpEndpointInvoker` uses it. `McpFileArgument.ContentBase64` is now
+  `string?` (default `null`). There is no built-in resolver for the MCP server's own resources:
+  SDK 1.4.0 has no supported way to call its `resources/read` handlers from a tool.
+- **Files in nested objects of a `[FromForm]` model**
+  ([#30](https://github.com/tmatiashvili/McpIt/issues/30)). A nested object holding files
+  (`Request.Attachment.File`) gets a generated nested class with `McpFileArgument` members, and the
+  file is sent as the part `Attachment.File`, as MVC binds it. Such members were left out of the
+  tool before. Nested objects without files keep their own type; nesting stops at three levels.
+- **Collections of objects in a `[FromForm]` model**
+  ([#30](https://github.com/tmatiashvili/McpIt/issues/30)). `List<Item>`, `Item[]` and other
+  collections of a class are arrays of the item in the schema (of a generated item class when the
+  item holds files) and are sent with indexed names (`Items[0].Name`, `Items[0].File`) through the
+  new `McpFormBody.AddItems`, which skips null items without leaving a gap in the indexes. Checked
+  against real MVC model binding over Kestrel. The manifest fingerprint of a form model stays
+  `form:<type>`, so existing hashes do not change.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

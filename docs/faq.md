@@ -156,7 +156,9 @@ A non-2xx answer becomes a tool error (`isError: true`) with text such as `HTTP 
 
 ### Can an agent call an endpoint that takes a file upload?
 
-Yes. An `IFormFile`, `IFormFileCollection`/`IFormFile[]`/`List<IFormFile>` or `[FromForm]` model argument becomes a file argument `{ "fileName", "contentType", "contentBase64" }` (or an array of them, or an object generated from the model), and the tool posts `multipart/form-data` with the part names model binding reads. `McpEndpointsOptions.MaxUploadBytes` (10 MiB by default) caps the files of one call; invalid base64 is a tool error. Minimal-API form handlers need `.DisableAntiforgery()`, since the loopback call carries no antiforgery token. Resource URIs instead of base64 are not supported yet.
+Yes. An `IFormFile`, `IFormFileCollection`/`IFormFile[]`/`List<IFormFile>` or `[FromForm]` model argument becomes a file argument `{ "fileName", "contentType", "contentBase64" }` (or an array of them, or an object generated from the model), and the tool posts `multipart/form-data` with the part names model binding reads. `McpEndpointsOptions.MaxUploadBytes` (10 MiB by default) caps the files of one call; invalid base64 is a tool error. Minimal-API form handlers need `.DisableAntiforgery()`, since the loopback call carries no antiforgery token.
+
+Since 1.8.0 a `[FromForm]` model may hold files in nested objects (sent as `Attachment.File`) and collections of objects (sent as `Items[0].Name`, `Items[0].File`), as MVC model binding reads them. A file may also be named by `resourceUri` instead of `contentBase64`, but only when the app sets `McpEndpointsOptions.FileResolver`: McpIt never fetches a URI itself, and the resolver is responsible for allowing only its own resources (fetching arbitrary URLs would be SSRF). Without a resolver a `resourceUri` is a tool error. There is no built-in resolver for the MCP server's own resources; resolve them in your `FileResolver` from the store the resource handler reads.
 
 ### My per-IP rate limits and IP rules see every agent as 127.0.0.1
 

@@ -111,12 +111,15 @@ when using source-generated `SerializerOptions`.
 
 ## File uploads and `[FromForm]` (no attribute needed)
 
-`IFormFile` becomes a `McpFileArgument` argument (`fileName`, optional `contentType`,
-`contentBase64`); `IFormFileCollection`, `IFormFile[]`, `List<IFormFile>` an array of it. A
-`[FromForm]` model becomes an object generated from the model (files as `McpFileArgument`). The tool
-posts `multipart/form-data` with the names model binding reads (`[FromForm(Name)]`,
-`[BindProperty(Name)]`, `Parent.Child`). Files inside nested objects and collections of objects in a
-form model are not supported. Size cap: `McpEndpointsOptions.MaxUploadBytes` (10 MiB).
+`IFormFile` becomes a `McpFileArgument` argument (`fileName`, optional `contentType`, and exactly
+one of `contentBase64` or, 1.8.0+, `resourceUri`); `IFormFileCollection`, `IFormFile[]`,
+`List<IFormFile>` an array of it. A `[FromForm]` model becomes an object generated from the model
+(files as `McpFileArgument`). The tool posts `multipart/form-data` with the names model binding reads
+(`[FromForm(Name)]`, `[BindProperty(Name)]`, `Parent.Child`). Since 1.8.0, nested objects may hold
+files (generated nested class, part `Attachment.File`) and collections of objects (`List<Item>`,
+`Item[]`) are sent with indexed names (`Items[0].Name`, `Items[0].File`); nesting stops at three
+levels. Size cap: `McpEndpointsOptions.MaxUploadBytes` (10 MiB). `resourceUri` works only with
+`McpEndpointsOptions.FileResolver` set (see auth-and-security.md); otherwise it is a tool error.
 
 ## Minimal APIs
 

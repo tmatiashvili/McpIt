@@ -76,6 +76,25 @@ public class ToolTimeoutTests
     }
 
     [Fact]
+    public async Task The_per_tool_timeout_also_limits_upload_tools()
+    {
+        // #27 x #30: multipart (McpFormBody) calls go through SendFormAsync, which must pass the
+        // tool's limit on like the JSON path does.
+        var handler = new DelayedHandler(Timeout.InfiniteTimeSpan);
+        var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        var form = new McpFormBody()
+            .AddField("Title", "scan")
+            .AddFile("File", new McpFileArgument { FileName = "a.txt", ContentBase64 = "aGk=" });
+
+        var ex = await Assert.ThrowsAsync<McpException>(() => Invoker(http).InvokeToolAsync(
+            "POST", "documents", null, form, typeof(McpFormBody), Limit(TimeSpan.FromMilliseconds(100)), CancellationToken.None));
+
+        Assert.Contains("POST /documents", ex.Message);
+        Assert.Contains("[McpTool(TimeoutSeconds)]", ex.Message);
+        Assert.True(handler.WasCancelled);
+    }
+
+    [Fact]
     public async Task A_call_that_answers_within_the_per_tool_timeout_succeeds()
     {
         var http = new HttpClient(new DelayedHandler(TimeSpan.FromMilliseconds(20))) { Timeout = Timeout.InfiniteTimeSpan };

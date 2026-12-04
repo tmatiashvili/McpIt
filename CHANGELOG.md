@@ -3,6 +3,55 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Unattributed collections and objects are sent where each kind of endpoint binds them**
+  ([#32](https://github.com/tmatiashvili/McpIt/issues/32)). A parameter with no binding attribute
+  went to the query string or the body by one rule for every endpoint (arrays to the query,
+  `List<T>` and objects to the body), so `ByIds(int[] ids)` on an `[ApiController]` GET was sent
+  as `?ids=1&ids=2` and failed with 415 Unsupported Media Type. The generator now knows the kind of
+  endpoint and follows the binding ASP.NET Core does, checked over Kestrel on .NET 8 and .NET 10:
+  - `[ApiController]` controllers (the attribute on the class, a base class or the assembly, or an
+    attribute derived from it): binding source inference makes every type without a string
+    converter `[FromBody]`, on every HTTP method. `int[]`, `string[]`, `Guid[]`, `int[]?`,
+    `List<int>` and `IEnumerable<int>` are now the JSON body, like objects already were.
+  - Controllers without `[ApiController]`: there is no inference and MVC never reads the JSON
+    body. Collections of simple values (`List<int>` included) are now query values
+    (`ids=1&ids=2`), and an object's properties are flattened into query pairs like a
+    `[FromQuery]` object (#15), on GET and POST alike. Before, `List<int>` and objects went to the
+    body and the action got an empty list or default properties. A collection of objects still
+    goes to the body (MVC binds it only from indexed keys).
+  - Minimal APIs (method groups and lambdas): an array of simple values is a query value on GET
+    and DELETE and the JSON body on POST, PUT and PATCH, as the request delegate infers it. Before,
+    arrays always went to the query, so a POST handler got 400 Bad Request or `null`. `List<T>` and
+    objects stay the body; on GET/DELETE the handler itself fails at startup ("Body was inferred
+    but the method does not allow inferred body parameters"). An `IEnumerable<T>` handler
+    parameter is resolved from DI, never from the request, and is sent as before.
+
+  `[FromQuery]`, `[FromBody]`, `[FromRoute]`, `[FromForm]` and `[AsParameters]` still decide on
+  their own. A new Info diagnostic, **MCPGEN008**, reports a GET or DELETE tool whose parameter is
+  sent as an inferred JSON body (for example an unattributed `int[]` or object on an
+  `[ApiController]` GET action) and suggests `[FromQuery]`, since proxies and clients often drop a
+  GET body; `[FromBody]` keeps the body and silences it. It is Info rather than Warning because the
+  call works against MVC and the hint also fires on existing `[ApiController]` GET actions with an
+  object argument, which must not break builds with `TreatWarningsAsErrors`. ASP.NET Core options
+  the generator cannot see (`SuppressInferBindingSourcesForParameters`, custom conventions) are
+  not followed; add the attribute there.
+- **`IEnumerable<T>` parameters are tool arguments again**
+  ([#32](https://github.com/tmatiashvili/McpIt/issues/32)). The MCP SDK resolves a tool parameter
+  from DI when DI reports its type as a service, and DI does so for every `IEnumerable<T>`: the
+  argument was missing from the input schema and the endpoint always got an empty collection. The
+  generated tool now takes a `T[]` for an `IEnumerable<T>` parameter (with or without
+  `[FromQuery]`).
+
+  Manifest hashes do not change: the fingerprint holds parameter names and declared types, not
+  where a parameter is sent. The one exception is an action with `[McpToolBody]` whose parameter
+  stops or starts being the body (an object on a controller without `[ApiController]`, an array on
+  a minimal-API POST): `[McpToolBody]` is then used or ignored differently, which adds or removes
+  its `body` argument in the fingerprint as in the tool.
+
 ## [1.8.0] - 2026-12-04
 
 ### Added
@@ -94,6 +143,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   Which parameters are query parameters is unchanged: put `[FromQuery]` on a collection parameter
   of an `[ApiController]` action, since without it ASP.NET Core expects the collection in the
   request body.
+  *Note added after 1.8.0:* from [#32](https://github.com/tmatiashvili/McpIt/issues/32) on, an
+  unattributed collection is sent where the endpoint binds it (the body for `[ApiController]`), so
+  the call works without `[FromQuery]`; `[FromQuery]` is still the way to keep it in the query
+  string, and MCPGEN008 suggests it for GET/DELETE.
 - **`benchmarks/aot-publish-smoke.sh` can pass again, and CI runs it**
   ([#26](https://github.com/tmatiashvili/McpIt/issues/26)). The script passed
   `-p:PublishAot=true` on the command line, a global property that also reached the netstandard2.0

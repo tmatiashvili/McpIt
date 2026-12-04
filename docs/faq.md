@@ -123,6 +123,10 @@ Tool discovery is done at compile time by the generator, not by scanning control
 
 The generated tool calls `IMcpEndpointInvoker`, which sends a loopback HTTP request to your own app through a typed `HttpClient`. Your endpoint handles it like any other request, so routing, model binding, filters, validation, middleware and authorization all run. By default the base address is detected from the incoming MCP request; set `BaseAddress` to pin it (required when forwarding credentials).
 
+### Where does the tool put each argument: route, query string or body?
+
+Where your endpoint binds it. Binding attributes (`[FromRoute]`, `[FromQuery]`, `[FromBody]`, `[FromForm]`, `[AsParameters]`) decide on their own, and simple values without one are query values. For a collection or object without an attribute, McpIt (from the release after 1.8.0, [#32](https://github.com/tmatiashvili/McpIt/issues/32)) follows the endpoint kind: on an `[ApiController]` controller (class, base class or assembly) `int[]`, `List<int>`, `IEnumerable<int>` and objects are the JSON body on every verb; on a controller without `[ApiController]` collections are repeated query keys (`ids=1&ids=2`) and an object's properties are query pairs; on a minimal API arrays are query values on GET/DELETE and the JSON body on POST/PUT/PATCH, while `List<T>` and objects are the body. A GET or DELETE tool that ends up with a JSON body raises the Info diagnostic `MCPGEN008`: add `[FromQuery]` to move the value to the query string, or `[FromBody]` to keep it in the body.
+
 ---
 
 ## Security

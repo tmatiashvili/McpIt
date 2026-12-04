@@ -107,11 +107,13 @@ public static class ModelBuilder
             .GetTypeByMetadataName("System.Threading.CancellationToken");
         var undescribed = GetUndescribedParameters(method.Parameters, paramDescriptions, cancellationTokenType);
 
+        // [ApiController] or not decides where unattributed parameters go (#32).
+        var endpointKind = ParameterClassifier.ControllerKind(method.ContainingType);
         var parameters = method.Parameters
             .Where(p => !IsCancellationToken(p.Type, cancellationTokenType))
             .Select(p =>
             {
-                var model = ParameterClassifier.Classify(p, route);
+                var model = ParameterClassifier.Classify(p, route, endpointKind, httpMethod);
                 if (paramDescriptions.TryGetValue(p.Name, out var desc) && !string.IsNullOrWhiteSpace(desc))
                     model = model with { Description = desc };
                 return model;
@@ -572,7 +574,7 @@ public static class ModelBuilder
 
             if (IsCancellationToken(paramSym.Type, ctType)) continue;
 
-            parameters.Add(ParameterClassifier.Classify(paramSym, route));
+            parameters.Add(ParameterClassifier.Classify(paramSym, route, EndpointKind.MinimalApi, verb));
             if (!HasDescriptionAttribute(paramSym)) undescribed.Add(paramSym.Name);
         }
 
@@ -916,7 +918,7 @@ public static class ModelBuilder
             .Where(p => !IsCancellationToken(p.Type, cancellationTokenType))
             .Select(p =>
             {
-                var model = ParameterClassifier.Classify(p, route);
+                var model = ParameterClassifier.Classify(p, route, EndpointKind.MinimalApi, verb);
                 if (paramDescriptions.TryGetValue(p.Name, out var desc) && !string.IsNullOrWhiteSpace(desc))
                     model = model with { Description = desc };
                 return model;

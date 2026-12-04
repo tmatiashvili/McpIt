@@ -9,6 +9,7 @@ public class ParameterMappingTests
         using Microsoft.AspNetCore.Mvc;
         namespace Demo;
         public record CreateOrderRequest(string Sku, int Qty);
+        [ApiController]
         [Route("orders")]
         public class OrdersController : ControllerBase
         {

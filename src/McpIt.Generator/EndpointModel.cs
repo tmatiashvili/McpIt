@@ -35,7 +35,10 @@ public sealed record ParameterModel(
     EquatableArray<FormModelProperty> FormModelProperties = default,
     // (#30) Further generated classes the model's mirror refers to: nested objects and collection
     // items that hold files, mirrored with McpFileArgument members.
-    EquatableArray<FormMirrorClass> FormNestedClasses = default)
+    EquatableArray<FormMirrorClass> FormNestedClasses = default,
+    // (#32) True when the parameter is the JSON body only because the endpoint infers it (no
+    // [FromBody]); on a GET/DELETE tool that drives the MCPGEN008 hint.
+    bool InferredBody = false)
 {
     public bool IsOptional => DefaultValue is not null;
 }

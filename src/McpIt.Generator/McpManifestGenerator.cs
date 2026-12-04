@@ -144,10 +144,15 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         // Collect parameter surface, mirroring ModelBuilder's CancellationToken filter.
         var paramEntries = new List<ManifestParamEntry>();
         var hasBodyParameter = false;
+        // Same endpoint kind as the tool (#32). A minimal-API handler has no verb here, so an
+        // array counts as a body (POST rule); only [McpToolBody] next to one can differ.
+        var endpointKind = ParameterClassifier.DerivesFromControllerBase(method.ContainingType)
+            ? ParameterClassifier.ControllerKind(method.ContainingType)
+            : EndpointKind.MinimalApi;
         foreach (var p in method.Parameters)
         {
             if (IsCancellationToken(p.Type)) continue;
-            var classified = ParameterClassifier.Classify(p, route);
+            var classified = ParameterClassifier.Classify(p, route, endpointKind, httpVerb);
             paramEntries.Add(new ManifestParamEntry(p.Name, ManifestType(p, classified)));
             if (classified.Source is ParameterSource.Body or ParameterSource.Form)
                 hasBodyParameter = true;

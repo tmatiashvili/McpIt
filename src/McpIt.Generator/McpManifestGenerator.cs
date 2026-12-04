@@ -26,7 +26,8 @@ namespace McpIt.Generator;
 ///   2. HTTP verb: read from [HttpGet]/[HttpPost]/[HttpPut]/[HttpPatch]/[HttpDelete] on the
 ///      method; empty string when no verb attribute is found.
 ///   3. Route: combined class-level [Route] + method-level verb route arg, following the same
-///      CombineRoutes logic as ModelBuilder (slash-trim and join with "/").
+///      RouteTokens.CombineControllerRoute logic as ModelBuilder (slash-trim and join with "/";
+///      an action template starting with "~/" or "/" replaces the class prefix).
 ///
 /// Remaining limitations:
 ///   Minimal-API handler methods: verb and route are determined by the surrounding MapGet(...)
@@ -138,7 +139,7 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         // -----------------------------------------------------------------------
         var (httpVerb, methodRoute) = GetVerbAndRoute(method);
         var classRoute = RouteTokens.GetClassRoute(method.ContainingType);
-        var route = RouteTokens.Expand(CombineRoutes(classRoute, methodRoute), method);
+        var route = RouteTokens.Expand(RouteTokens.CombineControllerRoute(classRoute, methodRoute), method);
 
         // Collect parameter surface, mirroring ModelBuilder's CancellationToken filter.
         var paramEntries = new List<ManifestParamEntry>();
@@ -193,16 +194,6 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         return (string.Empty, string.Empty);
     }
 
-    // Mirrors ModelBuilder.CombineRoutes exactly (that method is internal to ModelBuilder;
-    // duplicated here and should be unified in a future refactor).
-    private static string CombineRoutes(string prefix, string suffix)
-    {
-        prefix = prefix.Trim('/');
-        suffix = suffix.Trim('/');
-        if (prefix.Length == 0) return suffix;
-        if (suffix.Length == 0) return prefix;
-        return $"{prefix}/{suffix}";
-    }
 
     // ---------------------------------------------------------------------------
     // API-version helpers (mirror ModelBuilder's private methods; duplicated here

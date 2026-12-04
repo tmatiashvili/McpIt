@@ -72,7 +72,7 @@ public static class ModelBuilder
 
         var (httpMethod, methodRoute) = GetVerbAndRoute(method);
         var classRoute = RouteTokens.GetClassRoute(method.ContainingType);
-        var route = CombineRoutes(classRoute, methodRoute);
+        var route = RouteTokens.CombineControllerRoute(classRoute, methodRoute);
 
         // Expand MVC route tokens ([controller], [action], [area]) so the loopback path matches
         // the URL MVC actually registers; otherwise the call 404s on the literal "[controller]".

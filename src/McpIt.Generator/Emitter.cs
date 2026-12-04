@@ -54,7 +54,10 @@ public static class Emitter
         if (model.RequiredScope is not null)
             allParams.Add("global::Microsoft.AspNetCore.Http.IHttpContextAccessor httpContextAccessor");
 
-        allParams.AddRange(model.Parameters.Select(EmitParameter));
+        // Optional parameters (with a default) must follow required ones in C#; a stable partition
+        // keeps source order otherwise (issue #16).
+        allParams.AddRange(model.Parameters.Where(p => !p.IsOptional).Select(EmitParameter));
+        allParams.AddRange(model.Parameters.Where(p => p.IsOptional).Select(EmitParameter));
         allParams.Add("global::System.Threading.CancellationToken cancellationToken = default");
         var paramList = string.Join(",\n            ", allParams);
 
@@ -128,7 +131,9 @@ public static class Emitter
 
     private static string EmitParameter(ParameterModel p)
     {
-        var decl = $"{p.TypeFullyQualified} {p.Name}";
+        var decl = p.IsOptional
+            ? $"{p.TypeFullyQualified} {p.Name} = {p.DefaultValue}"
+            : $"{p.TypeFullyQualified} {p.Name}";
 
         if (string.IsNullOrEmpty(p.Constraints))
         {
@@ -340,68 +345,123 @@ public static class Emitter
     private static string BuildRouteExpression(EndpointModel model)
     {
         var template = model.RouteTemplate;
-        var routeParams = model.Parameters.Where(p => p.Source == ParameterSource.Route).ToList();
-        if (routeParams.Count == 0)
-            return $"\"{template}\"";
+        // Route values: Route-source arguments, plus members of an [AsParameters] argument that
+        // are named in the template (#15). Name = token name, Value = C# expression.
+        var routeParams = model.Parameters.Where(p => p.Source == ParameterSource.Route)
+            .Select(p => (Name: p.Name, Value: p.Name))
+            .Concat(model.Parameters.Where(p => p.IsFlattened)
+                .SelectMany(p => p.Members.Where(m => m.IsRoute).Select(m => (Name: m.Key, Value: p.Name + m.Access))))
+            .ToList();
+        var tokens = RouteTokens.ParseParameters(template);
+        if (tokens.Count == 0)
+            return Literal(RouteTokens.UnescapeLiteral(template));
 
         // Build the path via string concatenation rather than an interpolated string:
         // a `global::`-qualified call as the first token of an interpolation hole trips the
         // C# parser (CS0103), so we keep the dynamic segments outside any `$"..."`.
-        var remaining = template;
+        // Each {...} token is matched by its bare name, so constraints ({id:int:min(1)}),
+        // optional markers ({id?}), defaults ({id=5}) and catch-alls ({**rest}) all bind (#13).
         var pieces = new List<string>();
-        while (remaining.Length > 0)
+        var literal = new System.Text.StringBuilder();
+        var pos = 0;
+        foreach (var token in tokens)
         {
-            var matched = routeParams
-                .Select(p => new { p, idx = remaining.IndexOf("{" + p.Name + "}") })
-                .Where(x => x.idx >= 0)
-                .OrderBy(x => x.idx)
-                .FirstOrDefault();
+            literal.Append(RouteTokens.UnescapeLiteral(template.Substring(pos, token.Start - pos)));
+            pos = token.Start + token.Length;
 
-            if (matched is null)
+            var param = routeParams.FirstOrDefault(p =>
+                string.Equals(p.Name, token.Name, System.StringComparison.OrdinalIgnoreCase));
+            if (param.Name is null)
             {
-                pieces.Add("\"" + remaining + "\"");
-                break;
+                // No argument binds this token: fall back to its route default, drop an optional
+                // one, and otherwise keep the raw token (the call 404s as before, visibly).
+                if (token.DefaultValue is not null) literal.Append(token.DefaultValue);
+                else if (!token.IsOptional) literal.Append(template, token.Start, token.Length);
+                continue;
             }
 
-            var token = "{" + matched.p.Name + "}";
-            var before = remaining.Substring(0, matched.idx);
-            if (before.Length > 0)
-                pieces.Add("\"" + before + "\"");
-
-            pieces.Add(
-                "global::System.Uri.EscapeDataString(global::System.Convert.ToString(" + matched.p.Name +
-                ", global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty)");
-
-            remaining = remaining.Substring(matched.idx + token.Length);
+            if (literal.Length > 0)
+            {
+                pieces.Add(Literal(literal.ToString()));
+                literal.Clear();
+            }
+            pieces.Add(RouteValueExpression(param, token));
         }
+        literal.Append(RouteTokens.UnescapeLiteral(template.Substring(pos)));
+        if (literal.Length > 0) pieces.Add(Literal(literal.ToString()));
 
-        return string.Join(" + ", pieces);
+        if (pieces.Count == 0) return "\"\"";
+        var joined = string.Join(" + ", pieces);
+        if (!routeParams.Any(p => tokens.Any(t => string.Equals(p.Name, t.Name, System.StringComparison.OrdinalIgnoreCase))))
+            return joined;
+        // Values and literals can compose a "." or ".." segment ("files/{a}.{b}" with a = "."), which
+        // HttpClient would normalize away; check the finished path too.
+        return "global::McpIt.RouteValues.Path(" + joined + ")";
     }
+
+    // One route value, URL-escaped. A catch-all keeps its '/' separators so "a/b" fills two
+    // segments, as MVC's {**rest} expects.
+    private static string RouteValueExpression((string Name, string Value) param, RouteParameterToken token)
+    {
+        // McpIt.RouteValues refuses "." / ".." segments (and, for a catch-all, backslashes and
+        // percent-encoded dots/slashes): HttpClient would normalize them and the loopback call
+        // would leave this tool's route.
+        var escaped = "global::McpIt.RouteValues." + (token.IsCatchAll ? "CatchAll" : "Segment") +
+            "(" + Literal(param.Name) + ", " + param.Value + ")";
+        if (!token.CanBeOmitted) return escaped;
+
+        // An optional or defaulted token left out by the caller: the route default, or nothing.
+        var fallback = Literal(token.DefaultValue ?? string.Empty);
+        return "((object?)" + param.Value + " is null ? " + fallback + " : " + escaped + ")";
+    }
+
+    private static string Literal(string s) =>
+        Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(s, quote: true);
 
     private static string BuildQueryExpression(EndpointModel model)
     {
         var queryParams = model.Parameters.Where(p => p.Source == ParameterSource.Query).ToList();
         if (queryParams.Count == 0) return "null";
 
-        var parts = queryParams.Select(p =>
+        var parts = queryParams.SelectMany(p =>
         {
-            var convertExpr =
-                "global::System.Uri.EscapeDataString(" +
-                $"global::System.Convert.ToString({p.Name}, global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty)";
-
-            // Non-nullable types (no trailing '?') must not use the `is null` ternary guard:
-            // value types (int, double, bool ...) can never be null, so the compiler rejects
-            // the `x is null` pattern with CS0037. Non-nullable reference types are treated
-            // the same way -- they always contribute a query-string entry.
-            if (!p.TypeFullyQualified.EndsWith("?", System.StringComparison.Ordinal))
-                return $"\"{p.Name}=\" + {convertExpr}";
-
-            // Nullable types: omit the entry from the query string when the value is null.
-            return $"(({p.Name} is null) ? null : \"{p.Name}=\" + {convertExpr})";
-        });
+            // A flattened [FromQuery]/[AsParameters] object: one pair per member (#15).
+            if (p.IsFlattened)
+                return p.Members.Where(m => !m.IsRoute).Select(m =>
+                    $"global::McpIt.QueryStringBuilder.Pair({Literal(m.Key)}, {p.Name}{m.Access})");
+            return new[] { QueryPair(p) };
+        }).ToList();
+        if (parts.Count == 0) return "null";
 
         var arrayExpr = "new string?[] { " + string.Join(", ", parts) + " }";
         return $"global::McpIt.QueryStringBuilder.Build({arrayExpr})";
+    }
+
+    private static string QueryPair(ParameterModel p)
+    {
+        var key = p.WireName ?? p.Name;
+        var convertExpr =
+            "global::System.Uri.EscapeDataString(" +
+            $"global::System.Convert.ToString({p.Name}, global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty)";
+
+        // Non-nullable types (no trailing '?') must not use the `is null` ternary guard:
+        // value types (int, double, bool ...) can never be null, so the compiler rejects
+        // the `x is null` pattern with CS0037. Non-nullable reference types are treated
+        // the same way -- they always contribute a query-string entry.
+        var nullable = p.TypeFullyQualified.EndsWith("?", System.StringComparison.Ordinal);
+
+        // An optional parameter left at its declared default is omitted: the endpoint applies
+        // the same default, and an empty value ("countryCode=") could bind differently (#16).
+        var omitWhen = new List<string>();
+        if (nullable) omitWhen.Add($"{p.Name} is null");
+        if (p.IsOptional && p.DefaultValue != "null")
+            omitWhen.Add($"global::System.Collections.Generic.EqualityComparer<{p.TypeFullyQualified}>.Default.Equals({p.Name}, {p.DefaultValue})");
+
+        if (omitWhen.Count == 0)
+            return $"\"{key}=\" + {convertExpr}";
+
+        // Nullable types: omit the entry from the query string when the value is null.
+        return $"(({string.Join(" || ", omitWhen)}) ? null : \"{key}=\" + {convertExpr})";
     }
 
     // Returns the object-cast body expression, or a typed null when there is no body parameter.

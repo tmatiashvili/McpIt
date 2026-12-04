@@ -33,6 +33,14 @@
   <ItemGroup>
     <ProjectReference Include="..\..\samples\SampleApi\SampleApi.csproj" />
     <ProjectReference Include="..\..\src\McpIt\McpIt.csproj" />
+    <!-- The generator also runs over this project, turning the test controllers in
+         LoopbackBindingControllers.cs into tools for LoopbackBindingTests. -->
+    <ProjectReference Include="..\..\src\McpIt.Generator\McpIt.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <PropertyGroup>
+    <!-- The generator reads XML <summary> docs for tool descriptions. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
 
 </Project>

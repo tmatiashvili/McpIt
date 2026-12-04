@@ -501,14 +501,14 @@ The model receives:
     "type": "object",
     "properties": {
       "pageSize": { "description": "Results per page, 1 to 100. (range: 1 to 100)", "type": "integer", "minimum": 1, "maximum": 100 },
-      "q": { "description": "Optional customer name filter, up to 50 chars. (max length: 50)", "type": ["string", "null"], "maxLength": 50 }
+      "q": { "description": "Optional customer name filter, up to 50 chars. (max length: 50)", "type": ["string", "null"], "maxLength": 50, "default": null }
     },
-    "required": ["pageSize", "q"]
+    "required": ["pageSize"]
   }
 }
 ```
 
-**Limitation:** parameter default values are not carried into the generated tool, so every parameter is listed in `required`. A nullable parameter is typed `["string", "null"]`, so the agent can pass `null` to leave it out.
+**Optional parameters.** A parameter is listed in `required` only when ASP.NET Core requires it. A parameter with a default value (`int page = 1`, `string countryCode = ""`), a nullable value type (`Guid?`), a nullable reference type (`string?`) and, in a `#nullable disable` context, any reference type (except a `[FromBody]` one) is optional: the generated tool parameter gets the same default (`= null` where there is none), so the agent can leave it out. Route parameters stay required unless the token is `{x?}` or `{x=default}`, and `[Required]` or `[BindRequired]` always makes a parameter required. A null value, or a value equal to the declared default, is left out of the query string, so the endpoint applies its own default.
 
 Attribute-to-schema mapping:
 
@@ -517,7 +517,7 @@ Attribute-to-schema mapping:
 - `[MinLength(n)]`: `minLength`.
 - `[MaxLength(n)]`: `maxLength`.
 - `[RegularExpression(pattern)]`: `pattern`.
-- `[Required]`: appends `(required)` to the description (every parameter is already in `required`).
+- `[Required]`: keeps the parameter in `required` and appends `(required)` to the description.
 
 ---
 

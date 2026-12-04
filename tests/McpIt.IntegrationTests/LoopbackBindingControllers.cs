@@ -1,0 +1,80 @@
+using McpIt;
+using Microsoft.AspNetCore.Mvc;
+
+namespace McpIt.IntegrationTests.Binding;
+
+// Controllers turned into MCP tools by the McpIt generator running over this test project.
+// Each action echoes what model binding gave it, so LoopbackBindingTests can check the loopback
+// request the generated tool made. Used only by LoopbackBindingTests.
+
+[ApiController]
+[Route("binding/orders/{orderId:guid}/lines")]
+public class BindingOrderLinesController : ControllerBase
+{
+    /// <summary>Echoes the order id from the controller-level route.</summary>
+    /// <param name="orderId">The order id.</param>
+    [HttpGet("context")]
+    [McpTool(Name = "binding_orderLineContext")]
+    public string Context(Guid orderId) => $"order:{orderId}";
+}
+
+[ApiController]
+public class BindingItemsController : ControllerBase
+{
+    /// <summary>Echoes the item id from a constrained action route.</summary>
+    /// <param name="id">The item id.</param>
+    [HttpGet("binding/items/{id:long:min(1)}")]
+    [McpTool(Name = "binding_getItem")]
+    public string Get(long id) => $"item:{id}";
+
+    /// <summary>Echoes a catch-all path.</summary>
+    /// <param name="path">The file path.</param>
+    [HttpGet("binding/files/{**path}")]
+    [McpTool(Name = "binding_getFile")]
+    public string File(string path) => $"file:{path}";
+
+    /// <summary>Echoes optional query parameters (issue #16 repro).</summary>
+    /// <param name="onlyHotels">Required flag.</param>
+    /// <param name="salesMode">Required sales mode.</param>
+    /// <param name="departureCityId">Optional city.</param>
+    /// <param name="countryCode">Optional country code.</param>
+    /// <param name="page">Optional page.</param>
+    [HttpGet("binding/countries")]
+    [McpTool(Name = "binding_countries")]
+    public string Countries(bool onlyHotels, string salesMode, Guid? departureCityId, string countryCode = "", int page = 1)
+        => $"onlyHotels={onlyHotels};salesMode={salesMode};city={departureCityId?.ToString() ?? "-"};country=[{countryCode}];page={page};raw={Request.QueryString}";
+}
+
+public class DateOptionsRequest
+{
+    public bool IsFrom { get; set; }
+    public string? CountryCode { get; set; }
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public int[]? Days { get; set; }
+    [FromQuery(Name = "cabin_class")] public string? Cabin { get; set; }
+}
+
+[ApiController]
+public class BindingFlightsController : ControllerBase
+{
+    /// <summary>Echoes a complex [FromQuery] object (issue #15 repro).</summary>
+    /// <param name="request">The date options.</param>
+    [HttpGet("binding/flights/date-options")]
+    [McpTool(Name = "binding_dateOptions")]
+    public string DateOptions([FromQuery] DateOptionsRequest request) =>
+        $"isFrom={request.IsFrom};country={request.CountryCode ?? "-"};year={request.Year};month={request.Month};" +
+        $"days={string.Join(",", request.Days ?? [])};cabin={request.Cabin ?? "-"};body={Request.ContentLength ?? 0}";
+}
+
+/// <summary>[AsParameters] arguments for <see cref="BindingHandlers.Stock"/>.</summary>
+public record struct StockRequest(int ShopId, string? Q, [FromQuery(Name = "p")] int Page);
+
+public static class BindingHandlers
+{
+    /// <summary>Echoes an [AsParameters] argument (issue #15).</summary>
+    /// <param name="request">The stock query.</param>
+    [McpTool(Name = "binding_stock")]
+    public static string Stock([Microsoft.AspNetCore.Http.AsParameters] StockRequest request) =>
+        $"shop={request.ShopId};q={request.Q ?? "-"};page={request.Page}";
+}

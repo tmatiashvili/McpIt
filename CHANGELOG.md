@@ -113,6 +113,57 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   controllers and minimal-API method-group handlers alike. The manifest hash uses the cleaned
   description, so `AggregateHash` changes once for tools whose doc comments contained such
   markup or multi-line text.
+- **Route parameters with constraints, optional markers, defaults or a catch-all are substituted
+  in the loopback path** ([#13](https://github.com/tmatiashvili/McpIt/issues/13)). Only a bare
+  `{id}` was matched, so `{id:long}` went out literally (`/api/items/%7Bid:long%7D`, a 404) with
+  the value moved to the query string, and a parameter named in the controller's
+  `[Route("api/orders/{orderId:guid}/lines")]` was sent as a JSON body on a GET. Route tokens are
+  now parsed the way ASP.NET Core does: `{id:int:min(1)}`, `{x?}`, `{x=5}`, `{*rest}` and
+  `{**rest}` all bind to the argument of that name (case-insensitive), at action and controller
+  level. A catch-all keeps its `/` separators, escaping each segment on its own; an optional or
+  defaulted token with no value becomes empty or its route default. Route values cannot leave
+  the tool's route: a `.` or `..` value or segment, and in a catch-all a backslash or a
+  percent-encoded dot, slash or backslash, is refused with a tool error, and so is a finished
+  path with a `.` or `..` segment composed from several values (`files/{a}.{b}`) (HttpClient would
+  otherwise normalize `../../admin` into a call to another endpoint, with any forwarded
+  credentials). A plain `{id}` value is always one escaped segment (`a/b` goes out as `a%2Fb`). `Guid`, `DateTimeOffset`, `TimeSpan`, `DateOnly`,
+  `TimeOnly`, `Uri` and `Version` arguments are now route or query values, never a JSON body.
+  The manifest `route` keeps the declared template.
+- **Action routes starting with `~/` or `/` replace the controller prefix**
+  ([#14](https://github.com/tmatiashvili/McpIt/issues/14)). ASP.NET Core treats such an action
+  template as absolute, but McpIt still joined it to the controller's `[Route]`, so
+  `[HttpGet("~/api/extras/availability")]` on a controller routed at `api/orders/{orderId}/extras`
+  called `/api/orders/%7BorderId%7D/extras/~/api/extras/availability` and got a 404. The action
+  template is now used alone, as MVC does, for the loopback path, the manifest `route` (and so its
+  hash) and the tool catalog.
+- **A complex `[FromQuery]` parameter is sent as query-string pairs, not a JSON body**
+  ([#15](https://github.com/tmatiashvili/McpIt/issues/15)). `[FromQuery] DateOptionsRequest
+  request` went out as a JSON body, even on a GET, so the endpoint saw every property as default.
+  It is now flattened the way MVC model binding reads it: public settable properties become
+  `Name=value` pairs (`IsFrom=true&CountryCode=TR&Year=2027&Month=5`), collections of simple
+  values repeat the key (`Days=1&Days=15`), `[FromQuery(Name = ...)]`, `[BindProperty(Name = ...)]`
+  and `[ModelBinder(Name = ...)]` names are used, a `[FromQuery(Name = "r")]` on the parameter
+  prefixes the keys (`r.Year`), nested classes use `Parent.Child` keys, `[BindNever]` members are
+  skipped and null members are left out. Values use the invariant culture (dates in round-trip
+  format). Since MVC creates the object even when no key matches, the argument is optional. The
+  same applies to `[AsParameters]` on minimal APIs, where a member named in the route template
+  fills the route. The tool's input schema stays nested (`request: { isFrom, countryCode, ... }`),
+  as before; only the loopback request changed. `[FromQuery(Name = ...)]` on a simple parameter is
+  now used as its query key too.
+- **Optional parameters are no longer `required`, and calls without them work**
+  ([#16](https://github.com/tmatiashvili/McpIt/issues/16)). Every parameter used to be listed
+  in `required`, and the MCP SDK refused a call that left one out (`The arguments dictionary is
+  missing a value for the required parameter ...`), which the agent saw only as a generic tool
+  error. A parameter is now optional when ASP.NET Core treats it so: a default value
+  (`string countryCode = ""`, `int page = 1`), a nullable value type (`Guid?`), a nullable
+  reference type (`string?`) and, in a `#nullable disable` context, any reference type except a
+  `[FromBody]` one. The generated tool parameter gets the same default (or `= null`), so the SDK
+  leaves it out of `required`, shows the `default` in the schema and accepts a call without it.
+  Route parameters stay required unless the token is `{x?}` or `{x=default}`; `[Required]` and
+  `[BindRequired]` always keep a parameter required; a non-nullable value type without a default
+  stays required. A null value or a value equal to the declared default is left out of the query
+  string, so the endpoint applies its own default. In the generated signature (and so in the
+  schema's property order) optional parameters now follow the required ones, which C# requires.
 
 ## [1.6.1] - 2026-12-04
 

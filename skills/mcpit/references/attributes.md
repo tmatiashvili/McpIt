@@ -43,10 +43,14 @@ DataAnnotations on parameters become JSON Schema constraints in the tool's input
 | `[StringLength(max, MinimumLength = n)]` | `maxLength`, `minLength` |
 | `[MinLength(n)]` / `[MaxLength(n)]` | `minLength` / `maxLength` |
 | `[RegularExpression(p)]` | `pattern` |
-| `[Required]` | `(required)` appended to the description |
+| `[Required]` | stays in `required`; `(required)` appended to the description |
 
-Limitation: parameter default values are not carried over, so every parameter is listed as
-required. Nullable parameters accept `null`, which the agent can pass to omit them.
+Optional parameters: a parameter with a default value, a nullable value or reference type, or a
+reference type in a `#nullable disable` context (not `[FromBody]`) keeps its default (or gets
+`= null`) on the tool, so it is not in `required` and the agent can omit it. Route parameters
+stay required unless the token is `{x?}` or `{x=default}`; `[Required]`/`[BindRequired]` always
+keep a parameter required. Null values and values equal to the default are left out of the
+query string.
 
 ## `[McpToolOutput]`
 

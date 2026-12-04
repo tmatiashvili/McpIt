@@ -1,0 +1,149 @@
+using McpIt;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace McpIt.IntegrationTests;
+
+// Real loopback calls for the generator's route and query binding. The McpIt generator runs over
+// this test project (see the Analyzer reference in the .csproj), so the controllers in
+// LoopbackBindingControllers.cs become MCP tools. A Kestrel app on a free loopback port hosts both
+// the controllers and the MCP endpoint, and the SDK's own MCP client calls the tools, so
+// tools/call goes through the SDK argument binding, the generated tool and a real HTTP request.
+public sealed class LoopbackBindingTests : IAsyncLifetime
+{
+    private WebApplication? _app;
+    private McpClient? _client;
+
+    public async Task InitializeAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.AddControllers()
+            .AddApplicationPart(typeof(LoopbackBindingTests).Assembly);
+        builder.Services.AddMcpServer()
+            .WithHttpTransport(o => o.Stateless = true)
+            .WithToolsFromAssembly(typeof(LoopbackBindingTests).Assembly);
+        builder.Services.AddMcpEndpoints();
+
+        _app = builder.Build();
+        _app.MapControllers();
+        _app.MapGet("/binding/shops/{shopId:int}/stock", Binding.BindingHandlers.Stock);
+        _app.MapMcp("/mcp");
+        await _app.StartAsync();
+
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(new Uri(_app.Urls.First()), "/mcp"),
+            TransportMode = HttpTransportMode.StreamableHttp,
+        });
+        _client = await McpClient.CreateAsync(transport);
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_client is not null) await _client.DisposeAsync();
+        if (_app is not null) await _app.DisposeAsync();
+    }
+
+    private async Task<string> Call(string tool, Dictionary<string, object?> args)
+    {
+        var result = await _client!.CallToolAsync(tool, args);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.True(result.IsError != true, text);
+        return text;
+    }
+
+    // ------------------------------------------------------------------ #13 route constraints
+
+    [Fact]
+    public async Task Constrained_action_route_parameter_reaches_the_endpoint()
+    {
+        Assert.Equal("item:5", await Call("binding_getItem", new() { ["id"] = 5 }));
+    }
+
+    [Fact]
+    public async Task Constrained_controller_route_parameter_reaches_the_endpoint()
+    {
+        const string id = "3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301";
+        Assert.Equal("order:" + id, await Call("binding_orderLineContext", new() { ["orderId"] = id }));
+    }
+
+    [Fact]
+    public async Task Catch_all_route_parameter_keeps_its_segments()
+    {
+        Assert.Equal("file:docs/read me.txt", await Call("binding_getFile", new() { ["path"] = "docs/read me.txt" }));
+    }
+
+    // ------------------------------------------------------------------ #15 [FromQuery] objects
+
+    [Fact]
+    public async Task From_query_object_is_sent_as_query_pairs_not_a_body()
+    {
+        var result = await Call("binding_dateOptions", new()
+        {
+            ["request"] = new Dictionary<string, object?>
+            {
+                ["isFrom"] = true, ["countryCode"] = "TR", ["year"] = 2027, ["month"] = 5,
+                ["days"] = new[] { 1, 15 }, ["cabin"] = "business",
+            },
+        });
+
+        Assert.Equal("isFrom=True;country=TR;year=2027;month=5;days=1,15;cabin=business;body=0", result);
+    }
+
+    [Fact]
+    public async Task From_query_object_may_be_left_out()
+    {
+        Assert.Equal("isFrom=False;country=-;year=0;month=0;days=;cabin=-;body=0",
+            await Call("binding_dateOptions", new()));
+    }
+
+    [Fact]
+    public async Task As_parameters_argument_fills_route_and_query()
+    {
+        Assert.Equal("shop=7;q=milk;page=2", await Call("binding_stock", new()
+        {
+            ["request"] = new Dictionary<string, object?> { ["shopId"] = 7, ["q"] = "milk", ["page"] = 2 },
+        }));
+    }
+
+    // ------------------------------------------------------------------ #16 optional parameters
+
+    [Fact]
+    public async Task Optional_parameters_are_not_required_and_calls_without_them_work()
+    {
+        var tools = await _client!.ListToolsAsync();
+        var schema = Assert.Single(tools, t => t.Name == "binding_countries").ProtocolTool.InputSchema;
+        var required = schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()!).OrderBy(x => x).ToArray();
+        Assert.Equal(["onlyHotels", "salesMode"], required);
+
+        Assert.Equal(
+            "onlyHotels=True;salesMode=b2c;city=-;country=[];page=1;raw=?onlyHotels=True&salesMode=b2c",
+            await Call("binding_countries", new() { ["onlyHotels"] = true, ["salesMode"] = "b2c" }));
+
+        Assert.Equal(
+            "onlyHotels=False;salesMode=b2b;city=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301;country=[TR];page=2;" +
+            "raw=?onlyHotels=False&salesMode=b2b&departureCityId=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301&countryCode=TR&page=2",
+            await Call("binding_countries", new()
+            {
+                ["onlyHotels"] = false, ["salesMode"] = "b2b", ["page"] = 2,
+                ["departureCityId"] = "3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301", ["countryCode"] = "TR",
+            }));
+    }
+
+    [Fact]
+    public async Task Catch_all_route_parameter_cannot_climb_out_of_the_route()
+    {
+        var result = await _client!.CallToolAsync("binding_getFile", new Dictionary<string, object?> { ["path"] = "../../items/5" });
+
+        Assert.True(result.IsError);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.Contains("route parameter 'path'", text);
+    }
+}

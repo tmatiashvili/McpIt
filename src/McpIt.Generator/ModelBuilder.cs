@@ -118,6 +118,11 @@ public static class ModelBuilder
             })
             .ToArray();
 
+        var (bodyParams, bodyUndescribed, bodyConflict) = ApplyToolBody(
+            ToolBody.Find(method), parameters, undescribed);
+        parameters = bodyParams;
+        undescribed = bodyUndescribed;
+
         return new EndpointModel(
             Namespace: ns,
             GeneratedClassName: className,
@@ -141,7 +146,8 @@ public static class ModelBuilder
             Priority: priority,
             UndescribedParameters: new EquatableArray<string>(undescribed),
             UnstrippedToolName: unstrippedToolName,
-            UnstrippedTitle: unstrippedTitle);
+            UnstrippedTitle: unstrippedTitle,
+            ToolBodyConflict: bodyConflict);
     }
 
     // Reads Category/Keywords/Priority from [McpTool]. Category on the controller class is a
@@ -532,6 +538,19 @@ public static class ModelBuilder
             if (!HasDescriptionAttribute(paramSym)) undescribed.Add(paramSym.Name);
         }
 
+        // [McpToolBody(typeof(T))] on the lambda: read from syntax like [McpTool] above.
+        string? bodyConflict = null;
+        var bodyAttrSyntax = FindAttributeSyntax(lambda, semanticModel, ToolBody.AttributeFqn, "McpToolBody");
+        if (bodyAttrSyntax is not null)
+        {
+            var bodyType = ReadAttrTypeOfArg(bodyAttrSyntax, semanticModel, ct);
+            var bodyDescription = ReadAttrStringArg(bodyAttrSyntax, "Description");
+            var (withBody, added, conflict) = ToolBody.Apply(parameters.ToArray(), bodyType, bodyDescription);
+            parameters = new System.Collections.Generic.List<ParameterModel>(withBody);
+            if (added is not null && string.IsNullOrWhiteSpace(bodyDescription)) undescribed.Add(added);
+            bodyConflict = conflict;
+        }
+
         // Description: no XML doc on lambdas; check [Description] attribute in syntax.
         var description = GetDescriptionFromLambdaAttrs(lambda, semanticModel);
 
@@ -562,7 +581,53 @@ public static class ModelBuilder
             Category: string.IsNullOrWhiteSpace(category) ? null : category!.Trim(),
             Keywords: new EquatableArray<string>(keywords),
             Priority: priority,
-            UndescribedParameters: new EquatableArray<string>(undescribed));
+            UndescribedParameters: new EquatableArray<string>(undescribed),
+            ToolBodyConflict: bodyConflict);
+    }
+
+    // Adds the [McpToolBody] argument (if any) to a symbol-based model's parameters. A body
+    // argument without a Description joins the MCPGEN005 undescribed list, like an undocumented
+    // [FromBody] parameter would.
+    private static (ParameterModel[] Parameters, string[] Undescribed, string? Conflict) ApplyToolBody(
+        AttributeData? attr, ParameterModel[] parameters, string[] undescribed)
+    {
+        if (attr is null) return (parameters, undescribed, null);
+        var description = ToolBody.ReadDescription(attr);
+        var (withBody, added, conflict) = ToolBody.Apply(parameters, ToolBody.ReadType(attr), description);
+        if (added is not null && description is null)
+            undescribed = undescribed.Concat(new[] { added }).ToArray();
+        return (withBody, undescribed, conflict);
+    }
+
+    // Finds an attribute by fully-qualified type name in a lambda's AttributeLists, falling back
+    // to the simple name (with or without the Attribute suffix / McpIt. prefix) when binding fails.
+    private static AttributeSyntax? FindAttributeSyntax(
+        LambdaExpressionSyntax lambda, SemanticModel semanticModel, string fqn, string simpleName)
+    {
+        foreach (var attrList in lambda.AttributeLists)
+        foreach (var attr in attrList.Attributes)
+        {
+            var symInfo = semanticModel.GetSymbolInfo(attr);
+            var ctor = (symInfo.Symbol ?? symInfo.CandidateSymbols.FirstOrDefault()) as IMethodSymbol;
+            if (ctor?.ContainingType?.ToDisplayString() == fqn)
+                return attr;
+
+            var attrName = attr.Name.ToString();
+            if (attrName == simpleName || attrName == simpleName + "Attribute" ||
+                attrName == "McpIt." + simpleName || attrName == "McpIt." + simpleName + "Attribute")
+                return attr;
+        }
+        return null;
+    }
+
+    // Reads the type of a positional typeof(T) argument (the first one) from attribute syntax.
+    private static ITypeSymbol? ReadAttrTypeOfArg(
+        AttributeSyntax attr, SemanticModel semanticModel, System.Threading.CancellationToken ct)
+    {
+        var first = attr.ArgumentList?.Arguments.FirstOrDefault(a => a.NameEquals is null && a.NameColon is null)
+            ?? attr.ArgumentList?.Arguments.FirstOrDefault(a => a.NameColon is not null);
+        if (first?.Expression is not TypeOfExpressionSyntax typeOf) return null;
+        return ToolBody.Usable(semanticModel.GetTypeInfo(typeOf.Type, ct).Type);
     }
 
     // Finds the [McpTool] attribute in a lambda's AttributeLists.
@@ -791,6 +856,11 @@ public static class ModelBuilder
             })
             .ToArray();
 
+        var (bodyParams, bodyUndescribed, bodyConflict) = ApplyToolBody(
+            ToolBody.Find(handler), parameters, undescribed);
+        parameters = bodyParams;
+        undescribed = bodyUndescribed;
+
         return new EndpointModel(
             Namespace: ns,
             GeneratedClassName: className,
@@ -814,7 +884,8 @@ public static class ModelBuilder
             Priority: priority,
             UndescribedParameters: new EquatableArray<string>(undescribed),
             UnstrippedToolName: unstrippedToolName,
-            UnstrippedTitle: unstrippedTitle);
+            UnstrippedTitle: unstrippedTitle,
+            ToolBodyConflict: bodyConflict);
     }
 
     /// <summary>

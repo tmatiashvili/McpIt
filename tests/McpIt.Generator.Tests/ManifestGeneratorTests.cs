@@ -766,4 +766,50 @@ public class ManifestGeneratorTests
         Assert.NotEqual(string.Empty, before);
         Assert.NotEqual(before, after);
     }
+
+    // [McpToolBody] adds a "body" argument to the tool, so the manifest must reflect it too
+    // (otherwise the hash would not change when the tools/list surface does).
+    private const string ToolBodyTemplate = """
+        using McpIt;
+        using Microsoft.AspNetCore.Mvc;
+
+        namespace Demo;
+
+        public record ImportRequest(string Source);
+
+        [Route("orders")]
+        public class OrdersController : ControllerBase
+        {
+            /// <summary>Imports a batch of orders from a JSON payload.</summary>
+            [HttpPost("import")]
+            ATTR
+            [McpTool(Name = "importOrders", AllowDestructive = true)]
+            public string Import(PARAMS) => "ok";
+        }
+        """;
+
+    private static string ParameterCount(string generatedSource) =>
+        Regex.Match(generatedSource, @"parameterCount\W*:(\d+)").Groups[1].Value;
+
+    [Fact]
+    public void McpToolBody_adds_the_body_argument_to_the_manifest()
+    {
+        var without = RunManifest(ToolBodyTemplate.Replace("ATTR", "").Replace("PARAMS", "")).AllGeneratedSource;
+        var with = RunManifest(ToolBodyTemplate
+            .Replace("ATTR", "[McpToolBody(typeof(ImportRequest))]").Replace("PARAMS", "")).AllGeneratedSource;
+
+        Assert.Equal("0", ParameterCount(without));
+        Assert.Equal("1", ParameterCount(with));
+        Assert.NotEqual(ExtractAggregateHash(without), ExtractAggregateHash(with));
+    }
+
+    [Fact]
+    public void McpToolBody_next_to_a_FromBody_parameter_is_not_counted_twice()
+    {
+        var result = RunManifest(ToolBodyTemplate
+            .Replace("ATTR", "[McpToolBody(typeof(ImportRequest))]")
+            .Replace("PARAMS", "[FromBody] ImportRequest request")).AllGeneratedSource;
+
+        Assert.Equal("1", ParameterCount(result));
+    }
 }

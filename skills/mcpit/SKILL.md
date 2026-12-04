@@ -1,6 +1,6 @@
 ---
 name: mcpit
-description: Expose an existing ASP.NET Core Web API (controllers or minimal APIs) to AI agents as MCP tools with the McpIt NuGet package. Use when the user wants Claude, Copilot, Cursor or another agent to call their .NET API, asks to "add MCP" or "turn my endpoints into MCP tools" in an ASP.NET Core project, or is already using McpIt's [McpTool] / [McpToolOutput] attributes and needs help with setup, auth forwarding, output trimming, token cost or MCPGEN build warnings.
+description: Expose an existing ASP.NET Core Web API (controllers or minimal APIs) to AI agents as MCP tools with the McpIt NuGet package. Use when the user wants Claude, Copilot, Cursor or another agent to call their .NET API, asks to "add MCP" or "turn my endpoints into MCP tools" in an ASP.NET Core project, or is already using McpIt's [McpTool] / [McpToolOutput] / [McpToolBody] attributes and needs help with setup, auth forwarding, output trimming, token cost or MCPGEN build warnings.
 license: MIT
 ---
 
@@ -74,6 +74,8 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
      `.csproj`. Without it, descriptions come out empty and `MCPGEN001` fires.
    - For POST/PUT/PATCH/DELETE, add `AllowDestructive = true` only after the user confirms the
      agent should be able to do that. Consider `RequiredScope` for these.
+   - If an action reads `Request.Body` itself (no `[FromBody]` parameter), add
+     `[McpToolBody(typeof(TheBodyType))]`, or the tool gets an empty input schema and sends no body.
 
    Full attribute reference: [references/attributes.md](references/attributes.md).
 

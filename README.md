@@ -30,7 +30,7 @@ McpIt is a .NET library (a Roslyn source generator plus a small runtime) that tu
 dotnet add package McpIt
 ```
 
-`McpIt` brings in the official MCP SDK transitively, so you do not need to add `ModelContextProtocol.AspNetCore` yourself. The `[McpTool]` and `[McpToolOutput]` attributes ship in the small `McpIt.Abstractions` package, which also comes in transitively.
+`McpIt` brings in the official MCP SDK transitively, so you do not need to add `ModelContextProtocol.AspNetCore` yourself. The `[McpTool]`, `[McpToolOutput]` and `[McpToolBody]` attributes ship in the small `McpIt.Abstractions` package, which also comes in transitively.
 
 ## 30-second example
 
@@ -162,10 +162,11 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
   public ActionResult<OrderDetail> GetOrderLines(int id) { ... }
   ```
 
+- **Declared request body with `[McpToolBody]`.** An action that reads `Request.Body` itself (no `[FromBody]` parameter) declares its body type so the tool still gets a typed `body` argument and sends it as JSON. See [Actions that read the request body themselves](#actions-that-read-the-request-body-themselves).
 - **Per-tool auth scope gate.** `[McpTool(RequiredScope = "orders:write")]` makes the generated tool verify the caller's OAuth scope before the loopback call. A denied check returns a structured JSON error without invoking the endpoint. See [Per-tool auth scope gate](#per-tool-auth-scope-gate).
 - **Tool-manifest integrity hash.** At compile time, `McpManifestGenerator` emits `McpIt.Generated.McpItManifest` with `AggregateHash`, `Json`, and `ToolNames`. `app.MapMcpManifest(McpIt.Generated.McpItManifest.Json)` serves it at `GET /mcp/manifest`. Snapshot the hash in CI to detect drift in tool names, descriptions, verbs, routes and parameter types. See [Tool-manifest integrity hash](#tool-manifest-integrity-hash).
 - **Safety hints from HTTP verbs.** MCP tool annotations are derived from the verb: GET is read-only and idempotent; POST, PUT, PATCH, and DELETE are flagged destructive (PUT and DELETE also idempotent). Exposing a destructive operation raises a build warning until you acknowledge it with `[McpTool(AllowDestructive = true)]`.
-- **MCPGEN diagnostics.** Build-time warnings keep your tool surface honest: `MCPGEN001` when a tool has no description, `MCPGEN002` when a destructive operation is exposed without acknowledgement, `MCPGEN003` when a versioned route token is present but no API version can be resolved.
+- **MCPGEN diagnostics.** Build-time warnings keep your tool surface honest: `MCPGEN001` when a tool has no description, `MCPGEN002` when a destructive operation is exposed without acknowledgement, `MCPGEN003` when a versioned route token is present but no API version can be resolved, `MCPGEN006` when `[McpToolBody]` is combined with a body parameter. Info-level hints: `MCPGEN004`/`MCPGEN005` for thin descriptions, `MCPGEN007` for a POST/PUT/PATCH tool that sends no body.
 - **API versioning.** URL-segment versioning (`Asp.Versioning` and the legacy `Microsoft.AspNetCore.Mvc.Versioning`) works out of the box. No changes to your controllers are required; see the [API versioning](#api-versioning) section below.
 - **Per-parameter descriptions.** XML `<param name="x">...</param>` doc comments on a `[McpTool]` action are emitted as `[Description]` on the generated tool's input parameters and surfaced in the MCP `inputSchema`, so agents see them alongside the type.
 - **Validation-constraint schema.** DataAnnotations on action or handler parameters (`[Range]`, `[StringLength]`, `[MinLength]`, `[MaxLength]`, `[RegularExpression]`, `[Required]`) are copied onto the generated tool's input parameters. The MCP SDK surfaces them as JSON Schema constraints (`minimum`, `maximum`, `minLength`, `maxLength`, `pattern`). No extra configuration is needed. See [Validation-constraint schema](#validation-constraint-schema).
@@ -365,6 +366,31 @@ public IEnumerable<Order> ListOrders() { ... }
 ```
 
 Given a response like `{ "id": 1, "customer": { "name": "Ada", "email": "..." }, "lines": [{ "sku": "A1", "qty": 2 }] }`, the projected output is `{ "id": 1, "customer": { "name": "Ada" }, "lines": [{ "sku": "A1" }] }`. The `email` and `qty` fields never reach the model.
+
+---
+
+## Actions that read the request body themselves
+
+The input schema of a tool comes from the action's parameters. An action that reads `Request.Body` itself, instead of binding a `[FromBody]` parameter (common with `[RequestSizeLimit]`, content-type checks or custom parsing), has no body parameter to describe, so its tool would get an empty schema and send an empty body. Declare the body type with `[McpToolBody]`:
+
+```csharp
+/// <summary>Imports a batch of orders from a JSON payload.</summary>
+[HttpPost("import")]
+[RequestSizeLimit(64 * 1024)]
+[McpTool(Name = "importOrders", AllowDestructive = true)]
+[McpToolBody(typeof(ImportOrdersRequest), Description = "The source system and the orders to import.")]
+public async Task<IActionResult> ImportOrders()
+{
+    var request = await JsonSerializer.DeserializeAsync<ImportOrdersRequest>(Request.Body);
+    ...
+}
+```
+
+The tool gets a `body` argument with `ImportOrdersRequest`'s JSON schema, and the generated tool sends it as the JSON request body, exactly as it does for a `[FromBody]` parameter (including the source-generated `SerializerOptions` path, so add the type to your `JsonSerializerContext`). `Description` is optional and becomes the argument's description. `[McpToolBody]` also works on minimal-API handler methods and inline lambdas.
+
+- If the action also has a request-body parameter (`[FromBody]`, or a complex-type parameter), `[McpToolBody]` is ignored and `MCPGEN006` is reported: a request carries only one body.
+- If a real parameter is already named `body`, the argument is named `requestBody`.
+- A POST/PUT/PATCH tool that sends no body at all gets the Info-level hint `MCPGEN007`. Many such endpoints legitimately take no body (`POST orders/{id}/cancel`); it is a nudge, not a warning.
 
 ---
 

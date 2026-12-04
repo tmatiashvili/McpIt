@@ -9,6 +9,8 @@
 | `MCPGEN003` | Route has `{version:apiVersion}` but no version could be resolved. | Add `[ApiVersion]` on the controller or `[MapToApiVersion]` / `[ApiVersion]` on the action. |
 | `MCPGEN004` (info, 1.5.0+) | Description is under four words or only repeats the name/title. | Describe what the tool does and when to use it. |
 | `MCPGEN005` (info, 1.5.0+) | A parameter has no description. | Add `<param name="...">`. |
+| `MCPGEN006` | `[McpToolBody]` on an action that already has a body parameter; the attribute is ignored. | Remove `[McpToolBody]` or the `[FromBody]`/complex parameter. |
+| `MCPGEN007` (info) | A POST/PUT/PATCH tool sends no request body. | If the action reads `Request.Body` itself, add `[McpToolBody(typeof(T))]`; otherwise ignore. |
 
 Enabling `GenerateDocumentationFile` can surface CS1591 warnings for public members without XML
 docs. If the project treats warnings as errors, add `<NoWarn>$(NoWarn);CS1591</NoWarn>` rather

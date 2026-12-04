@@ -59,6 +59,32 @@ Malformed JSON passes through untouched.
 | `MaxItems` | When the response root is an array, keep the first N elements. Does not cap nested arrays. |
 | `MaxLength` | Truncate the final string to N characters. |
 
+## `[McpToolBody]`
+
+For an action (or minimal-API handler/lambda) that reads `Request.Body` itself instead of
+binding a `[FromBody]` parameter. Without it the tool has an empty input schema and sends an
+empty body.
+
+```csharp
+[HttpPost("import")]
+[McpTool(Name = "importOrders", AllowDestructive = true)]
+[McpToolBody(typeof(ImportOrdersRequest), Description = "The orders to import.")]
+public async Task<IActionResult> ImportOrders()
+{
+    var dto = await JsonSerializer.DeserializeAsync<ImportOrdersRequest>(Request.Body);
+    ...
+}
+```
+
+| Member | Purpose |
+|---|---|
+| `typeof(T)` (constructor) | The body type. The tool gets a `body` argument with `T`'s schema, sent as the JSON request body like a `[FromBody]` parameter. |
+| `Description` | Description of the `body` argument. Without it `MCPGEN005` lists `body`. |
+
+Ignored, with `MCPGEN006`, when the action already has a body parameter. If a parameter is
+already named `body`, the argument is named `requestBody`. Add `T` to the `JsonSerializerContext`
+when using source-generated `SerializerOptions`.
+
 ## Minimal APIs
 
 ```csharp

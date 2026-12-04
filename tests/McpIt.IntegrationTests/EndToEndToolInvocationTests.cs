@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using McpIt;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using ModelContextProtocol.Client;
 
 namespace McpIt.IntegrationTests;
 
@@ -137,6 +138,65 @@ public class EndToEndToolInvocationTests : IClassFixture<WebApplicationFactory<P
 
         var task = (Task<string>)invokeMethod.Invoke(null, args)!;
         return await task;
+    }
+
+    [Fact]
+    public async Task McpToolBody_sends_the_body_to_an_action_that_reads_Request_Body_itself()
+    {
+        // importOrders has no [FromBody] parameter: the action deserializes Request.Body itself
+        // and [McpToolBody(typeof(ImportOrdersRequest))] declares the body (#9). The generated
+        // tool must send the "body" argument as the JSON request body, which the action echoes.
+        var client = _factory.CreateClient();
+        var invoker = new HttpClientMcpEndpointInvoker(
+            client, new HttpContextAccessor(), new McpEndpointsOptions { BaseAddress = client.BaseAddress });
+        var invokeMethod = FindToolInvokeMethod("importOrders");
+        var body = new SampleApi.Controllers.ImportOrdersRequest("legacy-erp",
+        [
+            new("Katherine Johnson", "Slide rule", 42.50m),
+            new("Margaret Hamilton", "Apollo listing", 99.00m),
+        ]);
+
+        var args = invokeMethod.GetParameters().Select(p =>
+            p.ParameterType == typeof(IMcpEndpointInvoker) ? (object)invoker :
+            p.Name == "body" && p.ParameterType == typeof(SampleApi.Controllers.ImportOrdersRequest) ? (object)body :
+            p.ParameterType == typeof(CancellationToken) ? (object)CancellationToken.None :
+            throw new InvalidOperationException($"Unexpected param {p.Name}:{p.ParameterType}"))
+            .ToArray();
+        var result = await (Task<string>)invokeMethod.Invoke(null, args)!;
+
+        using var doc = JsonDocument.Parse(result);
+        Assert.Equal("legacy-erp", doc.RootElement.GetProperty("source").GetString());
+        Assert.Equal(2, doc.RootElement.GetProperty("imported").GetInt32());
+        Assert.Equal(
+            ["Katherine Johnson", "Margaret Hamilton"],
+            doc.RootElement.GetProperty("customers").EnumerateArray().Select(e => e.GetString()!).ToArray());
+    }
+
+    [Fact]
+    public async Task McpToolBody_tool_lists_a_body_argument_with_the_declared_schema()
+    {
+        // tools/list from the sample's real MCP endpoint: the input schema is no longer empty.
+        var http = _factory.CreateClient();
+        var transport = new HttpClientTransport(
+            new HttpClientTransportOptions
+            {
+                Endpoint = new Uri(http.BaseAddress!, "/mcp"),
+                TransportMode = HttpTransportMode.StreamableHttp,
+            },
+            http,
+            loggerFactory: null,
+            ownsHttpClient: false);
+        await using var mcp = await McpClient.CreateAsync(transport);
+
+        var tools = await mcp.ListToolsAsync();
+        var schema = Assert.Single(tools, t => t.Name == "importOrders").ProtocolTool.InputSchema;
+
+        var properties = schema.GetProperty("properties");
+        Assert.Equal(["body"], properties.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Contains("body", schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()));
+        var bodyProps = properties.GetProperty("body").GetProperty("properties");
+        Assert.True(bodyProps.TryGetProperty("source", out _));
+        Assert.True(bodyProps.TryGetProperty("orders", out _));
     }
 
     private static Assembly SampleAssembly() => typeof(SampleApi.Controllers.OrdersController).Assembly;

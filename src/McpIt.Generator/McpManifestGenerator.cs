@@ -142,10 +142,22 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
 
         // Collect parameter surface, mirroring ModelBuilder's CancellationToken filter.
         var paramEntries = new List<ManifestParamEntry>();
+        var hasBodyParameter = false;
         foreach (var p in method.Parameters)
         {
             if (IsCancellationToken(p.Type)) continue;
             paramEntries.Add(new ManifestParamEntry(p.Name, p.Type.ToDisplayString()));
+            if (ParameterClassifier.Classify(p, route).Source == ParameterSource.Body)
+                hasBodyParameter = true;
+        }
+
+        // [McpToolBody(typeof(T))] adds a body argument to the tool (mirrors ModelBuilder via
+        // ToolBody), so it is part of the fingerprinted surface. It is ignored, as in the tool
+        // itself, when the method already has a request-body parameter (MCPGEN006).
+        if (!hasBodyParameter && ToolBody.Find(method) is { } bodyAttr && ToolBody.ReadType(bodyAttr) is { } bodyType)
+        {
+            var bodyName = ToolBody.ChooseName(paramEntries.Select(static e => e.Name));
+            paramEntries.Add(new ManifestParamEntry(bodyName, bodyType.ToDisplayString()));
         }
 
         return new ManifestEntry(

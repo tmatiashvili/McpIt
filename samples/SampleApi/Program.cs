@@ -103,8 +103,10 @@ namespace SampleApi
 
     // SampleJsonContext makes the loopback request-body serialization reflection-free.
     // Add one [JsonSerializable(typeof(...))] line for every [FromBody] type in the project.
-    // This covers the addOrderNote tool, whose body is AddNoteRequest.
+    // Types declared with [McpToolBody(typeof(...))] need a line too.
+    // This covers the addOrderNote tool (AddNoteRequest) and importOrders (ImportOrdersRequest).
     [JsonSerializable(typeof(SampleApi.Controllers.AddNoteRequest))]
+    [JsonSerializable(typeof(SampleApi.Controllers.ImportOrdersRequest))]
     internal partial class SampleJsonContext : JsonSerializerContext { }
 }
 

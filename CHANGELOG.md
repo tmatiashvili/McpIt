@@ -3,7 +3,24 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-04
+
+### Added
+
+- **`[McpToolBody(typeof(T))]` for actions that read `Request.Body` themselves**
+  ([#9](https://github.com/tmatiashvili/McpIt/issues/9)). An action with no `[FromBody]`
+  parameter that deserializes the body itself (common with `[RequestSizeLimit]`, content-type
+  checks or custom parsing) used to become a tool with an empty input schema, and every call sent
+  an empty body. Put `[McpToolBody(typeof(ImportRequest))]` next to `[McpTool]` (on an action, a
+  minimal-API handler method or an inline lambda) and the tool gets a `body` argument with
+  `ImportRequest`'s schema, sent as the JSON request body exactly like a `[FromBody]` parameter.
+  An optional `Description` describes the argument. The body argument is part of the
+  `McpItManifest` fingerprint, so it agrees with `tools/list`.
+- **`MCPGEN006` (warning)** when `[McpToolBody]` is combined with a request-body parameter; the
+  attribute is ignored, since a request carries only one body.
+- **`MCPGEN007` (info)** when a POST/PUT/PATCH tool sends no request body, pointing at
+  `[McpToolBody]` in case the action reads `Request.Body` itself. Info severity, so it does not
+  break builds with `TreatWarningsAsErrors`; many such endpoints legitimately take no body.
 
 ### Fixed
 

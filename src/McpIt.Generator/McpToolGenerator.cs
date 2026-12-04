@@ -71,6 +71,7 @@ public sealed class McpToolGenerator : IIncrementalGenerator
             }
 
             DiscoverabilityLint.Report(spc, model);
+            RequestBodyLint.Report(spc, model);
 
             // Qualify the hint name with the namespace: the same class+action name can recur in
             // separate per-version controllers (e.g. V1.AccountController and V2.AccountController),
@@ -110,6 +111,7 @@ public sealed class McpToolGenerator : IIncrementalGenerator
                     Diagnostics.DestructiveOperation, dloc.ToLocation(), model.ToolName));
 
             DiscoverabilityLint.Report(spc, model);
+            RequestBodyLint.Report(spc, model);
 
             var hint = string.IsNullOrEmpty(model.Namespace)
                 ? $"{model.GeneratedClassName}.g.cs"

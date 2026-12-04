@@ -1,6 +1,7 @@
 using McpIt;
 using Microsoft.AspNetCore.Mvc;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 
 namespace SampleApi.Controllers;
 
@@ -103,6 +104,30 @@ public class OrdersController : ControllerBase
         return order with { Item = $"{order.Item} (note: {request.Note})" };
     }
 
+    /// <summary>Imports a batch of orders from a JSON payload and reports how many were accepted.</summary>
+    // A tool whose action READS Request.Body ITSELF (common with [RequestSizeLimit], content-type
+    // checks or custom parsing). There is no [FromBody] parameter for the generator to see, so
+    // [McpToolBody(typeof(...))] declares the body: the tool gets a "body" argument with the
+    // ImportOrdersRequest schema and sends it as the JSON request body, exactly like a
+    // [FromBody] parameter. Without it the tool would have an empty input schema.
+    [HttpPost("import")]
+    [RequestSizeLimit(64 * 1024)]
+    [McpTool(Name = "importOrders", AllowDestructive = true)]
+    [McpToolBody(typeof(ImportOrdersRequest), Description = "The source system and the orders to import.")]
+    public async Task<ActionResult<ImportOrdersResult>> ImportOrders()
+    {
+        if (Request.ContentType is null || !Request.ContentType.StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
+            return StatusCode(StatusCodes.Status415UnsupportedMediaType);
+
+        var request = await JsonSerializer.DeserializeAsync<ImportOrdersRequest>(
+            Request.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web), HttpContext.RequestAborted);
+        if (request?.Orders is null)
+            return BadRequest();
+
+        // The demo "database" is read-only; report what would have been imported.
+        return new ImportOrdersResult(request.Source, request.Orders.Length, request.Orders.Select(o => o.Customer).ToArray());
+    }
+
     /// <summary>Cancels an order. Requires the "orders:write" scope.</summary>
     // PER-TOOL AUTH SCOPE GATE. [McpTool(RequiredScope = "...")] makes the generated tool verify
     // the caller's ClaimsPrincipal carries the OAuth scope (a space-delimited "scope" claim or
@@ -167,6 +192,11 @@ public record Order(
 
 // The request body for addOrderNote. Its shape becomes the MCP tool's body input.
 public record AddNoteRequest(string Note);
+
+// The request body importOrders reads from Request.Body itself, declared via [McpToolBody].
+public record ImportOrdersRequest(string Source, ImportedOrder[] Orders);
+public record ImportedOrder(string Customer, string Item, decimal Total);
+public record ImportOrdersResult(string Source, int Imported, string[] Customers);
 
 // Richer types used by getOrderLines to demonstrate nested-field and array projection.
 // customer.name drills into CustomerInfo; lines[].sku projects each OrderLineItem element.

@@ -45,4 +45,22 @@ public static class Diagnostics
         category: "McpIt",
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor ToolBodyConflict = new(
+        id: "MCPGEN006",
+        title: "[McpToolBody] on an action that already has a request-body parameter",
+        messageFormat: "MCP tool '{0}' has [McpToolBody] but its parameter '{1}' is already the request body; [McpToolBody] is ignored because a request carries only one body. Remove [McpToolBody] or the body parameter.",
+        category: "McpIt",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    // Info, not Warning: plenty of POST/PUT/PATCH endpoints legitimately take no body
+    // (e.g. POST orders/{id}/cancel). This is a hint for the ones that read Request.Body themselves.
+    public static readonly DiagnosticDescriptor NoRequestBody = new(
+        id: "MCPGEN007",
+        title: "MCP tool for a POST/PUT/PATCH endpoint has no request body",
+        messageFormat: "MCP tool '{0}' ({1}) sends no request body; if the action reads Request.Body itself, add [McpToolBody(typeof(T))] so the model can supply one",
+        category: "McpIt",
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
 }

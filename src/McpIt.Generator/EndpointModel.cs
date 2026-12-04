@@ -45,7 +45,10 @@ public sealed record EndpointModel(
     // Set when the derived name/title dropped a trailing "Async" (issue #8): the name/title the
     // tool falls back to if the stripped name collides with another tool's name. Null otherwise.
     string? UnstrippedToolName = null,
-    string? UnstrippedTitle = null)
+    string? UnstrippedTitle = null,
+    // Name of the existing request-body parameter when [McpToolBody] was ignored because the
+    // action already has one; drives the MCPGEN006 warning. Null otherwise.
+    string? ToolBodyConflict = null)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 
@@ -59,6 +62,16 @@ public sealed record EndpointModel(
             UnstrippedToolName = null,
             UnstrippedTitle = null
         };
+
+    public bool HasBody
+    {
+        get
+        {
+            foreach (var p in Parameters)
+                if (p.Source == ParameterSource.Body) return true;
+            return false;
+        }
+    }
 
     public bool HasOutputShaping => OutputMaxLength.HasValue || OutputFields.Count > 0 || OutputMaxItems.HasValue;
 }

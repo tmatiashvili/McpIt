@@ -22,7 +22,11 @@ public static class GeneratorTestHarness
     public static IEnumerable<PortableExecutableReference> FrameworkReferences => Net100.References.All;
 #endif
 
-    public static GeneratorResult Run(string source)
+    public static GeneratorResult Run(string source) => RunWithCompilation(source).Result;
+
+    // Also returns the output compilation (input + generated sources) so a test can emit and
+    // load it, e.g. to inspect the MCP input schema the SDK builds from a generated tool.
+    public static (GeneratorResult Result, Compilation Output) RunWithCompilation(string source)
     {
         var parseOptions = new CSharpParseOptions(documentationMode: DocumentationMode.Parse);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: "Input.cs");
@@ -69,6 +73,6 @@ public static class GeneratorTestHarness
 
         var compilationDiagnostics = outputCompilation.GetDiagnostics();
 
-        return new GeneratorResult(diagnostics, compilationDiagnostics, generated);
+        return (new GeneratorResult(diagnostics, compilationDiagnostics, generated), outputCompilation);
     }
 }

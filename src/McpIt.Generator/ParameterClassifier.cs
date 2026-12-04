@@ -15,6 +15,9 @@ public static class ParameterClassifier
                 & ~SymbolDisplayMiscellaneousOptions.UseSpecialTypes)
             | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
+    // Formats a type exactly as Classify does for a parameter (used for [McpToolBody] types).
+    internal static string FormatType(ITypeSymbol type) => type.ToDisplayString(TypeFormat);
+
     public static ParameterModel Classify(IParameterSymbol p, string route)
     {
         var typeName = p.Type.ToDisplayString(TypeFormat);

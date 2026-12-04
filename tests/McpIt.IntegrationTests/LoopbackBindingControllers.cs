@@ -44,3 +44,37 @@ public class BindingItemsController : ControllerBase
     public string Countries(bool onlyHotels, string salesMode, Guid? departureCityId, string countryCode = "", int page = 1)
         => $"onlyHotels={onlyHotels};salesMode={salesMode};city={departureCityId?.ToString() ?? "-"};country=[{countryCode}];page={page};raw={Request.QueryString}";
 }
+
+public class DateOptionsRequest
+{
+    public bool IsFrom { get; set; }
+    public string? CountryCode { get; set; }
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public int[]? Days { get; set; }
+    [FromQuery(Name = "cabin_class")] public string? Cabin { get; set; }
+}
+
+[ApiController]
+public class BindingFlightsController : ControllerBase
+{
+    /// <summary>Echoes a complex [FromQuery] object (issue #15 repro).</summary>
+    /// <param name="request">The date options.</param>
+    [HttpGet("binding/flights/date-options")]
+    [McpTool(Name = "binding_dateOptions")]
+    public string DateOptions([FromQuery] DateOptionsRequest request) =>
+        $"isFrom={request.IsFrom};country={request.CountryCode ?? "-"};year={request.Year};month={request.Month};" +
+        $"days={string.Join(",", request.Days ?? [])};cabin={request.Cabin ?? "-"};body={Request.ContentLength ?? 0}";
+}
+
+/// <summary>[AsParameters] arguments for <see cref="BindingHandlers.Stock"/>.</summary>
+public record struct StockRequest(int ShopId, string? Q, [FromQuery(Name = "p")] int Page);
+
+public static class BindingHandlers
+{
+    /// <summary>Echoes an [AsParameters] argument (issue #15).</summary>
+    /// <param name="request">The stock query.</param>
+    [McpTool(Name = "binding_stock")]
+    public static string Stock([Microsoft.AspNetCore.Http.AsParameters] StockRequest request) =>
+        $"shop={request.ShopId};q={request.Q ?? "-"};page={request.Page}";
+}

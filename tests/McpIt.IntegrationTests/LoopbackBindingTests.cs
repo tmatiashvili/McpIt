@@ -33,6 +33,7 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
 
         _app = builder.Build();
         _app.MapControllers();
+        _app.MapGet("/binding/shops/{shopId:int}/stock", Binding.BindingHandlers.Stock);
         _app.MapMcp("/mcp");
         await _app.StartAsync();
 
@@ -77,6 +78,39 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
     public async Task Catch_all_route_parameter_keeps_its_segments()
     {
         Assert.Equal("file:docs/read me.txt", await Call("binding_getFile", new() { ["path"] = "docs/read me.txt" }));
+    }
+
+    // ------------------------------------------------------------------ #15 [FromQuery] objects
+
+    [Fact]
+    public async Task From_query_object_is_sent_as_query_pairs_not_a_body()
+    {
+        var result = await Call("binding_dateOptions", new()
+        {
+            ["request"] = new Dictionary<string, object?>
+            {
+                ["isFrom"] = true, ["countryCode"] = "TR", ["year"] = 2027, ["month"] = 5,
+                ["days"] = new[] { 1, 15 }, ["cabin"] = "business",
+            },
+        });
+
+        Assert.Equal("isFrom=True;country=TR;year=2027;month=5;days=1,15;cabin=business;body=0", result);
+    }
+
+    [Fact]
+    public async Task From_query_object_may_be_left_out()
+    {
+        Assert.Equal("isFrom=False;country=-;year=0;month=0;days=;cabin=-;body=0",
+            await Call("binding_dateOptions", new()));
+    }
+
+    [Fact]
+    public async Task As_parameters_argument_fills_route_and_query()
+    {
+        Assert.Equal("shop=7;q=milk;page=2", await Call("binding_stock", new()
+        {
+            ["request"] = new Dictionary<string, object?> { ["shopId"] = 7, ["q"] = "milk", ["page"] = 2 },
+        }));
     }
 
     // ------------------------------------------------------------------ #16 optional parameters

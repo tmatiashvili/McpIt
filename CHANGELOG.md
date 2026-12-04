@@ -30,6 +30,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   called `/api/orders/%7BorderId%7D/extras/~/api/extras/availability` and got a 404. The action
   template is now used alone, as MVC does, for the loopback path, the manifest `route` (and so its
   hash) and the tool catalog.
+- **A complex `[FromQuery]` parameter is sent as query-string pairs, not a JSON body**
+  ([#15](https://github.com/tmatiashvili/McpIt/issues/15)). `[FromQuery] DateOptionsRequest
+  request` went out as a JSON body, even on a GET, so the endpoint saw every property as default.
+  It is now flattened the way MVC model binding reads it: public settable properties become
+  `Name=value` pairs (`IsFrom=true&CountryCode=TR&Year=2027&Month=5`), collections of simple
+  values repeat the key (`Days=1&Days=15`), `[FromQuery(Name = ...)]`, `[BindProperty(Name = ...)]`
+  and `[ModelBinder(Name = ...)]` names are used, a `[FromQuery(Name = "r")]` on the parameter
+  prefixes the keys (`r.Year`), nested classes use `Parent.Child` keys, `[BindNever]` members are
+  skipped and null members are left out. Values use the invariant culture (dates in round-trip
+  format). Since MVC creates the object even when no key matches, the argument is optional. The
+  same applies to `[AsParameters]` on minimal APIs, where a member named in the route template
+  fills the route. The tool's input schema stays nested (`request: { isFrom, countryCode, ... }`),
+  as before; only the loopback request changed. `[FromQuery(Name = ...)]` on a simple parameter is
+  now used as its query key too.
 - **Optional parameters are no longer `required`, and calls without them work**
   ([#16](https://github.com/tmatiashvili/McpIt/issues/16)). Every parameter used to be listed
   in `required`, and the MCP SDK refused a call that left one out (`The arguments dictionary is

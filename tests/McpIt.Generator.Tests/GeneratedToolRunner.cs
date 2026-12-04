@@ -40,6 +40,16 @@ public sealed class GeneratedToolRunner
         return new GeneratedToolRunner(result, Assembly.Load(pe.ToArray()));
     }
 
+    /// <summary>Creates an instance of a type from the compiled source and sets its properties.</summary>
+    public object Create(string typeName, Dictionary<string, object?> properties)
+    {
+        var type = _assembly.GetType(typeName, throwOnError: true)!;
+        var instance = Activator.CreateInstance(type)!;
+        foreach (var (name, value) in properties)
+            type.GetProperty(name)!.SetValue(instance, value);
+        return instance;
+    }
+
     public MethodInfo InvokeMethod(string generatedTypeName) =>
         _assembly.GetType(generatedTypeName, throwOnError: true)!
             .GetMethod("Invoke", BindingFlags.Public | BindingFlags.Static)!;

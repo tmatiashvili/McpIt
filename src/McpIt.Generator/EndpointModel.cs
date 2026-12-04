@@ -18,10 +18,25 @@ public sealed record ParameterModel(
     // C# expression for the generated parameter's default value (e.g. "null", "1", "\"\"");
     // non-null when MVC treats the parameter as optional (issue #16), so the MCP SDK leaves it
     // out of "required" and accepts a call without it. Null for a required parameter.
-    string? DefaultValue = null)
+    string? DefaultValue = null,
+    // Query-string key when it differs from Name ([FromQuery(Name = "...")]), already URL-escaped.
+    string? WireName = null,
+    // Non-empty for a complex [FromQuery] or [AsParameters] argument: the members sent as
+    // query-string pairs (or route values) instead of a JSON body (issue #15).
+    EquatableArray<QueryMember> Members = default,
+    // True for a flattened argument, even one with no bindable members (it then sends nothing).
+    bool IsFlattened = false)
 {
     public bool IsOptional => DefaultValue is not null;
 }
+
+/// <summary>
+/// One member of a flattened [FromQuery] / [AsParameters] argument. <paramref name="Key"/> is the
+/// URL-escaped query key (or route token name when <paramref name="IsRoute"/>);
+/// <paramref name="Access"/> is the C# member-access chain appended to the argument name
+/// (e.g. "?.Address?.City").
+/// </summary>
+public sealed record QueryMember(string Key, string Access, bool IsRoute = false);
 
 public sealed record EndpointModel(
     string Namespace,

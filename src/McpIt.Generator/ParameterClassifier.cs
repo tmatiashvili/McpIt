@@ -44,8 +44,12 @@ public static partial class ParameterClassifier
         var description = GetDescriptionAttribute(p);
 
         // File uploads and [FromForm] arguments are sent as multipart/form-data parts (#23).
-        if (TryClassifyForm(p, typeName, route, description, constraints) is { } form)
+        if (TryClassifyForm(p, typeName, route, description, constraints, kind) is { } form)
             return form;
+
+        // (#33) A route or query value parsed by the type itself (TryParse, IParsable<T>, a
+        // TypeConverter on controllers) is a string argument, sent verbatim.
+        var stringType = StringArgumentType(p, kind);
 
         // Complex [FromQuery] / [AsParameters] arguments are flattened into query pairs (#15).
         var asParameters = HasAttribute(p, AsParametersAttributeFqn);
@@ -55,32 +59,79 @@ public static partial class ParameterClassifier
         if (asParameters || plainControllerObject || (fromQuery is not null && !HasAttribute(p, FromBodyAttributeFqn)))
         {
             var explicitName = fromQuery is null ? null : NamedString(fromQuery, "Name");
-            if (asParameters || plainControllerObject || (IsComplex(p.Type) && !IsSimpleCollection(p.Type) && !IsParseable(p.Type, kind)))
-            {
-                var (flatType, flatDefault) = Optionality(p, typeName, ParameterSource.Query, route);
-                // MVC creates a complex [FromQuery] object even when no key matches, so the
-                // argument is optional. [AsParameters] members bind on their own (minimal APIs
-                // require non-nullable ones), so it keeps its declared optionality.
-                if (!asParameters && flatDefault is null && !IsExplicitlyRequired(p))
-                    (flatType, flatDefault) = (MakeNullable(typeName), "null");
-                var rootOp = p.Type.IsReferenceType || IsNullableValueType(p.Type) || flatDefault == "null" ? "?." : ".";
-                var keyPrefix = asParameters || string.IsNullOrEmpty(explicitName) ? string.Empty : EscapeKey(explicitName!) + ".";
-                var members = new List<QueryMember>();
-                Flatten(p.Type, rootOp, keyPrefix, route, asParameters, depth: 0,
-                    new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), members);
-                return new ParameterModel(p.Name, flatType, ParameterSource.Query, description,
-                    constraints, flatDefault, Members: new Internal.EquatableArray<QueryMember>(members), IsFlattened: true);
-            }
+            if (asParameters || plainControllerObject || (IsComplex(p.Type) && !IsParseableCollection(p.Type, kind) && !IsParseable(p.Type, kind)))
+                return ClassifyFlattened(p, typeName, route, kind, asParameters, explicitName, description, constraints);
 
-            var (qType, qDefault) = Optionality(p, typeName, ParameterSource.Query, route);
+            var (qType, qDefault) = StringOptionality(
+                Optionality(p, stringType ?? typeName, ParameterSource.Query, route), stringType);
             return new ParameterModel(p.Name, qType, ParameterSource.Query, description, constraints, qDefault,
-                WireName: string.IsNullOrEmpty(explicitName) ? null : EscapeKey(explicitName!));
+                WireName: string.IsNullOrEmpty(explicitName) ? null : EscapeKey(explicitName!),
+                StringBound: stringType is not null);
         }
 
         var (source, inferredBody) = DetermineSource(p, route, kind, httpMethod);
-        var (emittedType, defaultValue) = Optionality(p, typeName, source, route);
+        var argumentType = source is ParameterSource.Route or ParameterSource.Query ? stringType : null;
+        var (emittedType, defaultValue) = StringOptionality(
+            Optionality(p, argumentType ?? typeName, source, route), argumentType);
+        // [ModelBinder(Name = "...")] names the value a custom binder reads.
+        var binderName = source == ParameterSource.Query && IsCustomBinderInterface(p, kind)
+            ? NamedString(FindAttribute(p, ModelBinderAttributeFqn)!, "Name")
+            : null;
         return new ParameterModel(p.Name, emittedType, source, Description: description,
-            Constraints: constraints, DefaultValue: defaultValue, InferredBody: inferredBody);
+            Constraints: constraints, DefaultValue: defaultValue, InferredBody: inferredBody,
+            WireName: string.IsNullOrEmpty(binderName) ? null : EscapeKey(binderName!),
+            StringBound: argumentType is not null);
+    }
+
+    // A string argument for a parseable value (#33) whose declared default is `default` (a struct)
+    // or null becomes `string? x = null`: the generated code must not assign null to a non-nullable
+    // string, and a value left out is then not sent, so the endpoint applies its own default.
+    private static (string TypeName, string? DefaultValue) StringOptionality(
+        (string TypeName, string? DefaultValue) optionality, string? stringType) =>
+        stringType is not null && optionality.DefaultValue is "default" or "null"
+            ? (MakeNullable(optionality.TypeName), "null")
+            : optionality;
+
+    // A complex [FromQuery] / [AsParameters] / plain-controller object, flattened into query pairs
+    // (#15, #32). When one of its members is parsed from one string (#33), the tool takes a
+    // generated mirror of the object instead, with such members as strings; the mirror keeps the
+    // member names, so the same member-access chains read it.
+    private static ParameterModel ClassifyFlattened(IParameterSymbol p, string typeName, string route, EndpointKind kind,
+        bool asParameters, string? explicitName, string? description, string? constraints)
+    {
+        var (flatType, flatDefault) = Optionality(p, typeName, ParameterSource.Query, route);
+        // MVC creates a complex [FromQuery] object even when no key matches, so the
+        // argument is optional. [AsParameters] members bind on their own (minimal APIs
+        // require non-nullable ones), so it keeps its declared optionality.
+        if (!asParameters && flatDefault is null && !IsExplicitlyRequired(p))
+            (flatType, flatDefault) = (MakeNullable(typeName), "null");
+        var rootOp = p.Type.IsReferenceType || IsNullableValueType(p.Type) || flatDefault == "null" ? "?." : ".";
+        var keyPrefix = asParameters || string.IsNullOrEmpty(explicitName) ? string.Empty : EscapeKey(explicitName!) + ".";
+        var className = PascalCase(p.Name) + "Query";
+
+        var members = new List<QueryMember>();
+        var classes = new List<FormMirrorClass>();
+        var parseable = false;
+        var properties = Flatten(p.Type, rootOp, keyPrefix, route, asParameters, kind, depth: 0,
+            new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), members, className, classes, ref parseable);
+        if (!parseable)
+            return new ParameterModel(p.Name, flatType, ParameterSource.Query, description,
+                constraints, flatDefault, Members: new Internal.EquatableArray<QueryMember>(members), IsFlattened: true);
+
+        // The mirror is a class: read it with ?. whatever the declared type was.
+        members.Clear();
+        classes.Clear();
+        properties = Flatten(p.Type, "?.", keyPrefix, route, asParameters, kind, depth: 0,
+            new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), members, className, classes, ref parseable);
+        var mirrorType = flatType.EndsWith("?", System.StringComparison.Ordinal) || flatDefault is "null" or "default"
+            ? className + "?"
+            : className;
+        var mirrorDefault = flatDefault is "default" ? "null" : flatDefault;
+        return new ParameterModel(p.Name, mirrorType, ParameterSource.Query, description,
+            RequiredOnly(constraints), mirrorDefault, Members: new Internal.EquatableArray<QueryMember>(members), IsFlattened: true,
+            FormModelClass: className,
+            FormModelProperties: new Internal.EquatableArray<FormModelProperty>(properties.ToArray()),
+            FormNestedClasses: classes.Count == 0 ? default : new Internal.EquatableArray<FormMirrorClass>(classes.ToArray()));
     }
 
     // ---------------------------------------------------------------------------
@@ -114,11 +165,18 @@ public static partial class ParameterClassifier
 
     private const int MaxFlattenDepth = 3;
 
-    private static void Flatten(ITypeSymbol type, string accessPrefix, string keyPrefix, string route,
-        bool asParameters, int depth, HashSet<ITypeSymbol> visiting, List<QueryMember> members)
+    // Adds the query members of `type` and returns the properties of its mirror class (#33): the
+    // members that are sent, with members parsed from one string as strings, other values made
+    // nullable unless required, and recursed objects as nested mirror classes (added to
+    // `classes`). `parseable` is set when a member is parsed from one string; only then is the
+    // mirror used. A member that is not sent is not in the mirror either.
+    private static List<FormModelProperty> Flatten(ITypeSymbol type, string accessPrefix, string keyPrefix, string route,
+        bool asParameters, EndpointKind kind, int depth, HashSet<ITypeSymbol> visiting, List<QueryMember> members,
+        string className, List<FormMirrorClass> classes, ref bool parseable)
     {
+        var properties = new List<FormModelProperty>();
         type = UnwrapNullable(type);
-        if (!visiting.Add(type)) return;
+        if (!visiting.Add(type)) return properties;
 
         foreach (var (prop, attributes) in BindableProperties(type, asParameters))
         {
@@ -131,17 +189,30 @@ public static partial class ParameterClassifier
                 .FirstOrDefault(n => !string.IsNullOrEmpty(n)) ?? prop.Name;
             var access = accessPrefix + Identifier(prop.Name);
 
+            var required = attributes.Any(a => AttributeName(a) is RequiredAttributeFqn or BindRequiredAttributeFqn)
+                || (prop.Type.IsReferenceType && prop.NullableAnnotation == NullableAnnotation.NotAnnotated);
+            var stringType = MemberStringType(prop.Type, kind, required);
+            if (stringType is not null) parseable = true;
+            FormModelProperty Mirror(string memberType, bool keepConstraints = true)
+            {
+                var memberConstraints = ExtractConstraints(prop);
+                return new FormModelProperty(Identifier(prop.Name), memberType, PropertyDescription(prop),
+                    keepConstraints ? memberConstraints : RequiredOnly(memberConstraints), required);
+            }
+
             var routeBound = attributes.Any(a => a.AttributeClass?.ToDisplayString() == FromRouteAttributeFqn)
                 || RouteTokens.FindParameter(route, name) is not null;
             if (asParameters && routeBound)
             {
                 members.Add(new QueryMember(name, access, IsRoute: true));
+                properties.Add(Mirror(stringType ?? MemberType(prop.Type, required)));
                 continue;
             }
 
-            if (IsSimpleScalar(prop.Type) || IsSimpleCollection(prop.Type))
+            if (stringType is not null || IsSimpleScalar(prop.Type) || IsSimpleCollection(prop.Type))
             {
                 members.Add(new QueryMember(keyPrefix + EscapeKey(name), access));
+                properties.Add(Mirror(stringType ?? MemberType(prop.Type, required)));
                 continue;
             }
 
@@ -149,11 +220,28 @@ public static partial class ParameterClassifier
             // (Items[0].Name), and recursing would send the collection's own properties (Capacity).
             if (!asParameters && depth + 1 < MaxFlattenDepth &&
                 prop.Type.IsReferenceType && prop.Type.TypeKind == TypeKind.Class && !IsCollection(prop.Type))
-                Flatten(prop.Type, access + "?.", keyPrefix + EscapeKey(name) + ".", route,
-                    asParameters, depth + 1, visiting, members);
+            {
+                var nestedClass = className + PascalCase(prop.Name);
+                var nested = Flatten(prop.Type, access + "?.", keyPrefix + EscapeKey(name) + ".", route,
+                    asParameters, kind, depth + 1, visiting, members, nestedClass, classes, ref parseable);
+                classes.Add(new FormMirrorClass(nestedClass, new Internal.EquatableArray<FormModelProperty>(nested.ToArray())));
+                properties.Add(Mirror(required ? nestedClass : nestedClass + "?", keepConstraints: false));
+            }
         }
 
         visiting.Remove(type);
+        return properties;
+    }
+
+    // The mirror type of a member parsed from one string (#33): string or string[], nullable
+    // unless required. Null for any other member.
+    private static string? MemberStringType(ITypeSymbol type, EndpointKind kind, bool required)
+    {
+        var nullable = required ? string.Empty : "?";
+        if (IsCustomParseable(type, kind)) return "global::System.String" + nullable;
+        if (ElementType(type) is { } element && !IsSimpleCollection(type) && IsCustomParseable(element, kind))
+            return "global::System.String[]" + nullable;
+        return null;
     }
 
     // Public instance properties model binding can set, base class members first. For

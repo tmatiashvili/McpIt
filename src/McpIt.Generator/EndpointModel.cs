@@ -38,7 +38,10 @@ public sealed record ParameterModel(
     EquatableArray<FormMirrorClass> FormNestedClasses = default,
     // (#32) True when the parameter is the JSON body only because the endpoint infers it (no
     // [FromBody]); on a GET/DELETE tool that drives the MCPGEN008 hint.
-    bool InferredBody = false)
+    bool InferredBody = false,
+    // (#33) True when the tool argument is a string because the endpoint parses the value from one
+    // string (TryParse, IParsable<T>, TypeConverter, a custom model binder); the declared type differs.
+    bool StringBound = false)
 {
     public bool IsOptional => DefaultValue is not null;
 }
@@ -64,7 +67,7 @@ public enum FormPartKind { Field, File, Files, Items }
 public sealed record FormPart(FormPartKind Kind, string Key, string Access,
     EquatableArray<FormPart> ItemParts = default);
 
-/// <summary>A generated class mirroring a nested [FromForm] object or collection item that holds files (#30).</summary>
+/// <summary>A generated class mirroring a nested [FromForm] object or collection item that holds files (#30) or values parsed from one string (#33), or a nested query object (#33).</summary>
 public sealed record FormMirrorClass(string Name, EquatableArray<FormModelProperty> Properties);
 
 /// <summary>
@@ -119,7 +122,11 @@ public sealed record EndpointModel(
     // modes. Feeds the generated McpItToolCatalog only; not part of the manifest hash.
     bool AlwaysListed = false,
     // (#32) How the endpoint binds unattributed parameters; drives the MCPGEN007/MCPGEN008 text.
-    EndpointKind Kind = EndpointKind.ApiController)
+    EndpointKind Kind = EndpointKind.ApiController,
+    // (#33) False when the endpoint cannot read a body that [McpToolBody] would send: a minimal-API
+    // handler without HttpContext/HttpRequest/Stream/PipeReader/IHttpContextAccessor, or any
+    // endpoint that reads an IFormCollection. Silences MCPGEN007.
+    bool CanUseToolBody = true)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 

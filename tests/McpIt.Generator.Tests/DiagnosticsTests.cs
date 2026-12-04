@@ -115,4 +115,61 @@ public class DiagnosticsTests
         var diagnostic = Assert.Single(result.Diagnostics, d => d.Id == "MCPGEN008");
         Assert.Contains("'find'", diagnostic.GetMessage());
     }
+
+    // ------------------------------------------------------------------ MCPGEN007 / MCPGEN008 (#33)
+
+    [Theory]
+    [InlineData("[ApiController]")]
+    [InlineData("")]
+    public void No_MCPGEN007_for_a_form_collection_reader(string attribute)
+    {
+        var result = GeneratorTestHarness.Run(ParseableParameterTests.Controller(attribute, """
+            /// <summary>Imports orders from a form.</summary>
+            [HttpPost("a")] [McpTool(AllowDestructive = true)] public string P(Microsoft.AspNetCore.Http.IFormCollection form) => "";
+            """));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "MCPGEN007");
+    }
+
+    [Fact]
+    public void MCPGEN007_still_fires_for_a_controller_post_without_a_body()
+    {
+        var result = GeneratorTestHarness.Run(ParseableParameterTests.Controller("[ApiController]", """
+            /// <summary>Imports orders.</summary>
+            [HttpPost("a")] [McpTool(AllowDestructive = true)] public string P(RecId id) => "";
+            """));
+        Assert.Contains(result.Diagnostics, d => d.Id == "MCPGEN007");
+    }
+
+    [Theory]
+    [InlineData("Microsoft.AspNetCore.Http.HttpRequest request", true)]
+    [InlineData("Microsoft.AspNetCore.Http.HttpContext context", true)]
+    [InlineData("System.IO.Stream body", true)]
+    [InlineData("int x", false)]
+    [InlineData("RecId id", false)]
+    public void Minimal_api_MCPGEN007_only_when_the_handler_can_read_the_body(string parameter, bool expected)
+    {
+        var result = GeneratorTestHarness.Run(ParseableParameterTests.Minimal(
+            $$"""
+            /// <summary>Imports orders.</summary>
+            [McpTool(AllowDestructive = true)] public static string Import({{parameter}}) => "";
+            """,
+            """app.MapPost("/orders", Handlers.Import);"""));
+        Assert.Equal(expected, result.Diagnostics.Any(d => d.Id == "MCPGEN007"));
+    }
+
+    [Theory]
+    [InlineData("Get", "Dto dto")]
+    [InlineData("Get", "ImmutableDto dto")]
+    public void Minimal_api_get_model_class_keeps_MCPGEN008_with_the_service_hint(string verb, string parameter)
+    {
+        var result = GeneratorTestHarness.Run(ParseableParameterTests.Minimal(
+            $$"""
+            /// <summary>Finds orders.</summary>
+            [McpTool] public static string Find({{parameter}}) => "";
+            """,
+            $$"""app.Map{{verb}}("/orders", Handlers.Find);"""));
+        var message = Assert.Single(result.Diagnostics, d => d.Id == "MCPGEN008").GetMessage();
+        Assert.Contains("registered service", message);
+        Assert.Contains("[FromServices]", message);
+    }
 }

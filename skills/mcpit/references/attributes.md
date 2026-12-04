@@ -85,12 +85,28 @@ Collections and objects without an attribute follow the endpoint kind (#32):
   POST/PUT/PATCH; `List<T>` and objects are the body (a GET/DELETE handler with one fails at startup);
   `IEnumerable<T>` comes from DI and is not a tool argument.
 - Every kind: types bound from one string (a static `TryParse`, a `[TypeConverter]` on
-  controllers, `StringValues`) are query values, written with `ToString()`.
+  controllers, `StringValues`) are query values.
+
+Types the endpoint parses from one string itself (#33) are `string` arguments (`string[]` for a
+collection) wherever they go to the route, the query or a form field: a static
+`TryParse(string, out T)` / `TryParse(string, IFormatProvider, out T)`, declared or inherited from
+a base class, `IParsable<T>`/`ISpanParsable<T>` (explicit implementations too), and on controllers
+a `[TypeConverter]`. The agent passes the text form (`"5"` for `record OrderId(int Value)`) and it
+is sent unchanged, so `ToString()` does not matter. Such members of a `[FromQuery]`/`[AsParameters]`
+object (or a plain-controller object) make the tool take a generated mirror of the object with
+string members, and so do `[FromForm]` model members (nested `Inner.Ref` and item `Rows[0].Rid`
+fields too). A minimal-API type with a static `BindAsync` binds itself and is not a tool argument
+(`[FromQuery]` makes ASP.NET Core use its `TryParse` instead). An interface parameter with `[ModelBinder(typeof(MyBinder))]` on a controller is a
+`string` sent as the query value named by the parameter (or `[ModelBinder(Name = "...")]`). A value
+sent as the JSON body keeps its declared type.
 
 DI and HTTP-context parameters (`CancellationToken`, `[FromServices]`, `[FromKeyedServices]`,
 `HttpContext`, `HttpRequest`, `HttpResponse`, `ClaimsPrincipal`, `Stream`, `PipeReader`,
 `IFormCollection`, non-collection interfaces such as `IOptions<T>` and `ILogger<T>`) are not tool
-arguments; nothing is sent for them. An explicit `[FromBody]` is always the body that is sent.
+arguments; nothing is sent for them. On a minimal-API GET/DELETE handler a concrete class with no
+settable properties is taken for a DI service too (#33); elsewhere add `[FromServices]`. An
+explicit `[FromBody]` is always the body that is sent, also next to a plain controller's collection
+of objects.
 
 A GET/DELETE tool that sends an inferred body reports `MCPGEN008` (Info): add `[FromQuery]`, or
 `[FromBody]` to keep the body.

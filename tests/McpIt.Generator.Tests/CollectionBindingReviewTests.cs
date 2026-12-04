@@ -162,23 +162,14 @@ public class CollectionBindingReviewTests
             $$"""/// <summary>Finds orders.</summary> [McpTool(AllowDestructive = true)] public static string Find({{parameter}}) => "";""",
             $$"""app.Map{{pascal}}("/orders", Handlers.Find);"""));
         var tool = Tool(runner, "Find");
-        object value = name == "v" ? runner.Create("Demo.Tp", new() { ["V"] = "a" })
-            : parameter.StartsWith("OrderId") ? IdArray(runner)
+        // (#33) TryParse types are string arguments, sent verbatim.
+        object value = name == "v" ? "a"
+            : parameter.StartsWith("OrderId") ? new[] { "1", "2" }
             : new Microsoft.Extensions.Primitives.StringValues(["a", "b"]);
         var call = runner.Call(tool, new() { [name] = value });
         Assert.Equal(query, call.Query);
         Assert.Null(call.Body);
         Assert.DoesNotContain(runner.Result.Diagnostics, d => d.Id == "MCPGEN008");
-    }
-
-    private static object IdArray(GeneratedToolRunner runner)
-    {
-        var type = runner.InvokeMethod(Tool(runner, "Find")).GetParameters().Single(p => p.Name == "ids").ParameterType;
-        var element = type.GetElementType()!;
-        var array = Array.CreateInstance(element, 2);
-        array.SetValue(Activator.CreateInstance(element, 1), 0);
-        array.SetValue(Activator.CreateInstance(element, 2), 1);
-        return array;
     }
 
     [Theory]
@@ -193,8 +184,8 @@ public class CollectionBindingReviewTests
             [HttpGet("a")] [McpTool] public string G({{parameter}}) => "";
             """));
         var tool = Tool(runner, "G");
-        var type = parameter.StartsWith("Conv") ? "Demo.Conv" : "Demo.Tp";
-        var call = runner.Call(tool, new() { ["v"] = runner.Create(type, new() { ["V"] = "a" }) });
+        // (#33) TypeConverter and TryParse types are string arguments, sent verbatim.
+        var call = runner.Call(tool, new() { ["v"] = "a" });
         Assert.Equal("v=a", call.Query);
         Assert.Null(call.Body);
         Assert.DoesNotContain(runner.Result.Diagnostics, d => d.Id == "MCPGEN008");

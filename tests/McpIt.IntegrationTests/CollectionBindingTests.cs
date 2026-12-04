@@ -160,7 +160,8 @@ public sealed class CollectionBindingTests : IAsyncLifetime
     {
         Assert.Equal("1,2", await Call("cb_group_get_orderIds", new()
         {
-            ["ids"] = new[] { new Dictionary<string, object?> { ["value"] = 1 }, new Dictionary<string, object?> { ["value"] = 2 } },
+            // (#33) A TryParse element type is a string argument, sent verbatim.
+            ["ids"] = new[] { "1", "2" },
         }));
     }
 }

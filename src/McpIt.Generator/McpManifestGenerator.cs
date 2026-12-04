@@ -160,9 +160,10 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
             var classified = ParameterClassifier.Classify(p, route, endpointKind, classifyVerb);
             // DI / HTTP-context parameters stay in the fingerprint (unchanged hashes) but are
             // never a body: the tool leaves them out.
-            paramEntries.Add(new ManifestParamEntry(p.Name, ManifestType(p, classified)));
-            if (classified.Source is ParameterSource.Body or ParameterSource.Form &&
-                !ParameterClassifier.IsBoundOutsideRequest(p, endpointKind))
+            // Their declared type is fingerprinted (#33: also a BindAsync type that has a TryParse).
+            var outside = ParameterClassifier.IsBoundOutsideRequest(p, endpointKind, classifyVerb);
+            paramEntries.Add(new ManifestParamEntry(p.Name, outside ? p.Type.ToDisplayString() : ManifestType(p, classified)));
+            if (classified.Source is ParameterSource.Body or ParameterSource.Form && !outside)
                 hasBodyParameter = true;
         }
 
@@ -188,12 +189,22 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
     // McpFileArgument[] in the tool's schema, and a [FromForm] model is a generated mirror of the
     // model, so both differ from the declared type; other parameters keep the declared type name
     // (unchanged hashes for existing tools).
+    // (#33) A value parsed from one string is a string (string[] for a collection) in tools/list, so
+    // it is fingerprinted as one: a tool taking `OrderId id` hashes like one taking `string id`. A
+    // [FromQuery]/[AsParameters] object mirrored because of such members is `query:<type>`.
     private static string ManifestType(IParameterSymbol p, ParameterModel classified)
     {
         if (ParameterClassifier.FileKind(p.Type) is { } kind)
             return ParameterClassifier.FileArgumentTypeFor(kind).Replace("global::", string.Empty);
         if (classified.FormModelClass is not null)
-            return "form:" + p.Type.ToDisplayString();
+            return (classified.Source == ParameterSource.Query ? "query:" : "form:") + p.Type.ToDisplayString();
+        if (classified.StringBound)
+        {
+            var nullable = p.NullableAnnotation == NullableAnnotation.Annotated ||
+                p.Type is INamedTypeSymbol { IsGenericType: true } g && g.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T;
+            var array = classified.TypeFullyQualified.StartsWith("global::System.String[]", System.StringComparison.Ordinal);
+            return "string" + (array ? "[]" : string.Empty) + (nullable ? "?" : string.Empty);
+        }
         return p.Type.ToDisplayString();
     }
 

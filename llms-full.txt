@@ -507,9 +507,11 @@ The generated tool sends each argument where the endpoint binds it. A binding at
 | `int[]`, `string[]`, `Guid[]`, `int[]?` | JSON body | query (`ids=1&ids=2`) | query | JSON body |
 | `List<int>`, `IEnumerable<int>` | JSON body | query | `List<T>`: fails at startup; `IEnumerable<T>`: from DI (not a tool argument) | `List<T>`: JSON body; `IEnumerable<T>`: from DI (not a tool argument) |
 | object (`Filter filter`) | JSON body | query pairs (`Name=x&Page=3`), optional | fails at startup | JSON body |
-| one-string type: static `TryParse`, `[TypeConverter]` (controllers), `StringValues` | query | query | query (arrays of `TryParse` types too) | query (arrays: JSON body) |
+| one-string type: static `TryParse`, `IParsable<T>`, `[TypeConverter]` (controllers), `StringValues` | query | query | query (arrays of `TryParse` types too) | query (arrays: JSON body) |
 
-`[ApiController]` counts on the class, a base class or the assembly. Its binding source inference makes every type MVC cannot convert from one string `[FromBody]`, whatever the HTTP method. A controller without it never reads the JSON body: collections and object properties come from the query string. A JSON body on a GET or DELETE works against MVC but is easily dropped by proxies and clients, so McpIt reports `MCPGEN008` (Info) for it: add `[FromQuery]` to send the value in the query string instead, or `[FromBody]` to keep the body and silence the hint. Parameters the endpoint gets from DI or the HTTP context are not tool arguments and nothing is sent for them: `CancellationToken`, `[FromServices]`/`[FromKeyedServices]` parameters, `HttpContext`, `HttpRequest`, `HttpResponse`, `ClaimsPrincipal`, `Stream`, `PipeReader`, `IFormCollection`, and unattributed interfaces that are not collections (`IOptions<T>`, `ILogger<T>`, your services). A concrete service class needs `[FromServices]` to be recognized. When a tool has both an explicit `[FromBody]` parameter and an inferred one, the `[FromBody]` one is the body. A one-string type is written with its `ToString()`, so that must round-trip. A flattened object's collections of objects are skipped (MVC wants indexed keys such as `Items[0].Name`); collections of simple values repeat the key. McpIt cannot see `ApiBehaviorOptions.SuppressInferBindingSourcesForParameters` or custom binding conventions; with those, put the attribute on the parameter.
+A type the endpoint parses from one string itself (a static `TryParse(string, out T)` or `TryParse(string, IFormatProvider, out T)`, declared or inherited from a base class, `IParsable<T>`/`ISpanParsable<T>` even when implemented explicitly, or on controllers a `[TypeConverter]`) is a **`string` argument** in the tool's schema wherever it goes to the route, the query or a form field, and `string[]` for an array or list of them. The agent writes the value in the type's text form (`"5"` for `record OrderId(int Value)` with a `TryParse`) and McpIt sends it unchanged (URL-escaped; route values are still checked for `.`/`..` segments), so `ToString()` no longer has to round-trip. The same applies to such members of a `[FromQuery]`/`[AsParameters]` object (or an unattributed object on a controller without `[ApiController]`): the tool then takes a generated mirror of the object whose parsed members are strings and whose other members are nullable unless required. Members of a `[FromForm]` model are string fields of its mirror the same way (`Id`, `Inner.Ref`, `Rows[0].Rid`). A minimal-API type with a static `BindAsync` binds itself from the request (ahead of its `TryParse`), so it is not a tool argument and nothing is sent for it; `[FromQuery]` on it makes ASP.NET Core use `TryParse`, and the tool then takes a string. An interface parameter with `[ModelBinder(typeof(MyBinder))]` on a controller is a `string` argument too, sent as the query value the binder reads by its model name (the parameter name, or `[ModelBinder(Name = "...")]`). A value sent as a JSON body (an `[ApiController]` array, `[FromBody]`) keeps its declared type.
+
+`[ApiController]` counts on the class, a base class or the assembly. Its binding source inference makes every type MVC cannot convert from one string `[FromBody]`, whatever the HTTP method. A controller without it never reads the JSON body: collections and object properties come from the query string. A JSON body on a GET or DELETE works against MVC but is easily dropped by proxies and clients, so McpIt reports `MCPGEN008` (Info) for it: add `[FromQuery]` to send the value in the query string instead, or `[FromBody]` to keep the body and silence the hint. Parameters the endpoint gets from DI or the HTTP context are not tool arguments and nothing is sent for them: `CancellationToken`, `[FromServices]`/`[FromKeyedServices]` parameters, `HttpContext`, `HttpRequest`, `HttpResponse`, `ClaimsPrincipal`, `Stream`, `PipeReader`, `IFormCollection`, and unattributed interfaces that are not collections (`IOptions<T>`, `ILogger<T>`, your services). A concrete service class needs `[FromServices]` to be recognized, except on a minimal-API GET or DELETE handler, where a class with no settable properties (and no constructor that binds properties) is taken for a service: ASP.NET Core would refuse to start with any other class there. When a tool has both an explicit `[FromBody]` parameter and an inferred one (or a plain controller's collection of objects), the `[FromBody]` one is the body. A flattened object's collections of objects are skipped (MVC wants indexed keys such as `Items[0].Name`); collections of simple values repeat the key. McpIt cannot see `ApiBehaviorOptions.SuppressInferBindingSourcesForParameters` or custom binding conventions; with those, put the attribute on the parameter.
 
 ## Actions that read the request body themselves
 
@@ -532,7 +534,7 @@ The tool gets a `body` argument with `ImportOrdersRequest`'s JSON schema, and th
 
 - If the action also has a request-body parameter (`[FromBody]`, or a complex-type parameter), `[McpToolBody]` is ignored and `MCPGEN006` is reported: a request carries only one body.
 - If a real parameter is already named `body`, the argument is named `requestBody`.
-- A POST/PUT/PATCH tool that sends no body at all gets the Info-level hint `MCPGEN007`. Many such endpoints legitimately take no body (`POST orders/{id}/cancel`); it is a nudge, not a warning.
+- A POST/PUT/PATCH tool that sends no body at all gets the Info-level hint `MCPGEN007`. Many such endpoints legitimately take no body (`POST orders/{id}/cancel`); it is a nudge, not a warning. It is not reported for a minimal-API handler that has no way to read the body itself (no `HttpContext`, `HttpRequest`, `Stream`, `PipeReader` or `IHttpContextAccessor` parameter), nor for an endpoint that reads an `IFormCollection` (a form, which `[McpToolBody]` would not send; bind a `[FromForm]` model instead).
 
 ---
 
@@ -917,7 +919,7 @@ More questions (authentication, minimal APIs, output size, versioning): [docs/fa
 
 # McpIt FAQ
 
-Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.8.1 (current NuGet release) unless marked otherwise.
+Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.8.2 (current NuGet release) unless marked otherwise.
 
 - Package: [`McpIt` on NuGet](https://www.nuget.org/packages/McpIt)
 - Source: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
@@ -1042,7 +1044,7 @@ The generated tool calls `IMcpEndpointInvoker`, which sends a loopback HTTP requ
 
 ### Where does the tool put each argument: route, query string or body?
 
-Where your endpoint binds it. Binding attributes (`[FromRoute]`, `[FromQuery]`, `[FromBody]`, `[FromForm]`, `[AsParameters]`) decide on their own, and simple values without one are query values. For a collection or object without an attribute, McpIt (from the release after 1.8.0, [#32](https://github.com/tmatiashvili/McpIt/issues/32)) follows the endpoint kind: on an `[ApiController]` controller (class, base class or assembly) `int[]`, `List<int>`, `IEnumerable<int>` and objects are the JSON body on every verb; on a controller without `[ApiController]` collections are repeated query keys (`ids=1&ids=2`) and an object's properties are query pairs; on a minimal API arrays are query values on GET/DELETE and the JSON body on POST/PUT/PATCH, while `List<T>` and objects are the body. Types bound from one string (a static `TryParse`, a `[TypeConverter]` on controllers, `StringValues`) are query values everywhere. Parameters the endpoint gets from DI or the HTTP context (`[FromServices]`, `IOptions<T>`, `ILogger<T>`, other non-collection interfaces, `HttpContext`, `ClaimsPrincipal`, `CancellationToken`, and `IEnumerable<T>` on minimal APIs) are not tool arguments and nothing is sent for them. A GET or DELETE tool that ends up with a JSON body raises the Info diagnostic `MCPGEN008`: add `[FromQuery]` to move the value to the query string, or `[FromBody]` to keep it in the body.
+Where your endpoint binds it. Binding attributes (`[FromRoute]`, `[FromQuery]`, `[FromBody]`, `[FromForm]`, `[AsParameters]`) decide on their own, and simple values without one are query values. For a collection or object without an attribute, McpIt (from the release after 1.8.0, [#32](https://github.com/tmatiashvili/McpIt/issues/32)) follows the endpoint kind: on an `[ApiController]` controller (class, base class or assembly) `int[]`, `List<int>`, `IEnumerable<int>` and objects are the JSON body on every verb; on a controller without `[ApiController]` collections are repeated query keys (`ids=1&ids=2`) and an object's properties are query pairs; on a minimal API arrays are query values on GET/DELETE and the JSON body on POST/PUT/PATCH, while `List<T>` and objects are the body. Types bound from one string (a static `TryParse`, a `[TypeConverter]` on controllers, `StringValues`) are query values everywhere. Since [#33](https://github.com/tmatiashvili/McpIt/issues/33) a type the endpoint parses itself (static `TryParse` declared or inherited, `IParsable<T>` including explicit implementations, `[TypeConverter]` on controllers) is a `string` argument (`string[]` for collections, also inside `[FromQuery]`/`[AsParameters]` objects) that is sent verbatim: an agent passes `"5"` for a strongly-typed `OrderId`, and its `ToString()` no longer matters. Parameters the endpoint gets from DI or the HTTP context (`[FromServices]`, `IOptions<T>`, `ILogger<T>`, other non-collection interfaces, `HttpContext`, `ClaimsPrincipal`, `CancellationToken`, and `IEnumerable<T>` on minimal APIs) are not tool arguments and nothing is sent for them. A GET or DELETE tool that ends up with a JSON body raises the Info diagnostic `MCPGEN008`: add `[FromQuery]` to move the value to the query string, or `[FromBody]` to keep it in the body.
 
 ---
 
@@ -1303,6 +1305,100 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
+
+## [1.8.2] - 2026-12-04
+
+### Fixed
+
+- **Behaviour change: parameters the endpoint parses from one string are `string` arguments, sent
+  verbatim** ([#33](https://github.com/tmatiashvili/McpIt/issues/33)). A type with a static
+  `TryParse`, `IParsable<T>` or (on controllers) a string `[TypeConverter]` showed its declared
+  object schema in `tools/list` and was sent with `ToString()`: `record RecId(int Value)` with a
+  `TryParse` went out as `?id=RecId%20%7B%20Value%20%3D%205%20%7D` and got 400 "The value
+  'RecId { Value = 5 }' is not valid", and a non-round-tripping `ToString()` mangled the value.
+  Such a parameter is now a `string` argument wherever it goes to the route, the query or a
+  `[FromForm]` field, and `string[]` for an array, `List<T>` or `IEnumerable<T>` of them, on
+  `[ApiController]` and plain controllers, minimal-API method groups and lambdas, `[FromRoute]`
+  and `[FromQuery]` (with `Name`) alike. Nullability and optionality are kept (`ExplId?` or
+  `ExplId id = default` is an optional `string?` left out when not given). The agent passes the
+  type's text form (`"5"`) and McpIt sends it unchanged (URL-escaped; route values still go
+  through `RouteValues`, so `.`/`..` segments are refused). Members of a flattened `[FromQuery]` /
+  `[AsParameters]` object (or of an unattributed object on a controller without
+  `[ApiController]`) that are parsed this way make the tool take a generated mirror of the object
+  (`FilterQuery`) whose parsed members are `string`/`string[]`, whose other members are nullable
+  unless required (a value left out is not sent, so the endpoint keeps its own default) and whose
+  nested objects are nested mirrors; objects without such members keep their declared type. Such
+  members of a `[FromForm]` model are string fields of its generated mirror too, sent verbatim under
+  the member's form name, also in nested objects (`Inner.Ref`) and collection items
+  (`Rows[0].Rid`); before, they kept their object schema and went out as `Id.Value=3`, which MVC
+  does not read. A
+  value sent as a JSON body (an `[ApiController]` array, `[FromBody]`, a minimal-API POST array)
+  keeps its declared type. C# special types, enums, `Guid`, `DateTimeOffset` and the other
+  framework value types keep their own types too. Checked over Kestrel through the SDK client on
+  .NET 8 and .NET 10.
+- **`TryParse` inherited from a base class and explicit `IParsable<T>` are recognised**
+  ([#33](https://github.com/tmatiashvili/McpIt/issues/33)). Only public `TryParse` members declared
+  on the type itself counted, so a `CrtpId : IdBase<CrtpId>` with
+  `static bool TryParse(string?, out T)` on the base, or a `record struct ExplId : IParsable<ExplId>`
+  implemented explicitly, was sent as a JSON body: 400 on a minimal-API GET with an MCPGEN008 that
+  wrongly said ASP.NET Core rejects the endpoint at startup, and `id0` on an `[ApiController]` GET.
+  The generator now finds them as ASP.NET Core's `ParameterBindingMethodCache` does: a public static
+  `TryParse(string, out T)` or `TryParse(string, IFormatProvider, out T)` on the type or a base
+  class (an `out` parameter of a base type counts, as reflection's lookup accepts it), and
+  `IParsable<T>`/`ISpanParsable<T>` of the type, implicit or explicit. A `TpDerived : TpBase` whose
+  `TryParse` has `out TpBase` is therefore a query string too, as ASP.NET Core treats it; the
+  endpoint itself then gets `null` (MVC with `[ApiController]`: 400 "field is required"), because
+  the base instance cannot be assigned. An instance `TryParse` or one with other parameters is
+  not a parser.
+- **An interface parameter with `[ModelBinder]` on a controller is a tool argument**
+  ([#33](https://github.com/tmatiashvili/McpIt/issues/33)). `[ModelBinder(typeof(MyBinder))] IPaging
+  paging` had an interface schema the SDK could not deserialize ("An error occurred invoking").
+  It is now a `string` sent as the query value the binder reads by its model name (`paging=4`, or
+  the `[ModelBinder(Name = "...")]`). An unattributed interface bound by a global
+  `IModelBinderProvider` cannot be detected at compile time and is still left out as a DI service;
+  the troubleshooting guide says to add `[ModelBinder]`.
+- **An explicit `[FromBody]` wins over a plain controller's collection of objects**
+  ([#33](https://github.com/tmatiashvili/McpIt/issues/33)). On a controller without
+  `[ApiController]`, `(List<Item> items, [FromBody] Dto dto)` sent `items` as the body and dropped
+  `dto`. The collection of objects is only a fallback body now; `dto` is sent. (MVC binds such a
+  collection only from indexed keys, which McpIt does not send.)
+- **MCPGEN007 is no longer reported where `[McpToolBody]` cannot help**
+  ([#33](https://github.com/tmatiashvili/McpIt/issues/33)): on a minimal-API POST/PUT/PATCH handler
+  with no `HttpContext`, `HttpRequest`, `Stream`, `PipeReader` or `IHttpContextAccessor` parameter
+  (it cannot read a body, so sending none is correct; for example `(RecId id)` bound from the
+  query), and on any endpoint that reads an `IFormCollection` (a form, not JSON). Controller actions
+  without a body still get the hint, since they can read `Request.Body` themselves.
+- **A service class on a minimal-API GET/DELETE handler is not a tool argument, and MCPGEN008 no
+  longer claims a startup failure for it** ([#33](https://github.com/tmatiashvili/McpIt/issues/33)).
+  A minimal API takes an unattributed parameter from DI when its type is registered; on GET/DELETE
+  any other class makes ASP.NET Core refuse the endpoint ("Body was inferred but the method does not
+  allow inferred body parameters"), so in a running app it is a service. A concrete class with no
+  public settable or init property and no constructor that binds properties is now left out of
+  such a tool and nothing is sent (1.8.1 sent `{}` as a GET body and reported MCPGEN008). A class
+  with data keeps MCPGEN008, whose minimal-API text now says "unless its type is a registered
+  service" and suggests `[FromServices]`. On POST/PUT/PATCH and on controllers such a class can be a
+  real body and stays an argument; add `[FromServices]`.
+- **A minimal-API parameter whose type has a static `BindAsync` is not a tool argument**
+  ([#33](https://github.com/tmatiashvili/McpIt/issues/33)). A type with
+  `static ValueTask<T?> BindAsync(HttpContext[, ParameterInfo])` (declared, inherited or through
+  `IBindableFromHttpContext<T>`) binds itself from the whole request, ahead of a `TryParse` it also
+  has (checked on .NET 8 and .NET 10; with `[FromQuery]` ASP.NET Core uses `TryParse` instead).
+  McpIt cannot know what it reads, so such a parameter is left out of the tool and nothing is sent
+  for it; the handler gets what `BindAsync` builds from the loopback request. Before, it was sent
+  as a JSON body (with a misleading MCPGEN008 on GET/DELETE) or, with a `TryParse`, as a query
+  value `BindAsync` never read. MVC ignores `BindAsync`, so controllers are unchanged.
+
+  **Manifest hashes change** for tools with a parameter parsed from one string: the fingerprint
+  follows `tools/list`, as for file arguments (#23), so such a parameter is fingerprinted as
+  `string` / `string[]` / `string?` (a tool taking `OrderId id` hashes like one taking
+  `string id`), and a `[FromQuery]`/`[AsParameters]` object mirrored because of such members as
+  `query:<type>`. They also change for a minimal-API GET/DELETE handler method with a service class,
+  or a handler method with a `BindAsync` class, and `[McpToolBody]` (the body argument is now added,
+  as in the tool), and for a handler method with a `BindAsync` type that also has a `TryParse` (its
+  declared type is fingerprinted, like other parameters left out of the tool). Other hashes do not change.
+  The manifest generator does not see a minimal-API handler's verb and classifies by the GET rule,
+  so an array of parsed values on a POST/PUT/PATCH handler method is fingerprinted as `string[]`
+  while the tool takes the declared array as its body.
 
 ## [1.8.1] - 2026-12-04
 

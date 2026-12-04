@@ -3,7 +3,7 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.8.1] - 2026-12-04
 
 ### Fixed
 
@@ -77,7 +77,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   where a parameter is sent, and DI/HTTP-context parameters stay in it. A minimal-API handler's
   verb is not known to the manifest generator, so it classifies arrays by the GET/DELETE rule, as
   1.8.0 did. The exceptions are `[McpToolBody]` actions whose parameter stops or starts being the
-  body (an object on a controller without `[ApiController]`, a `[FromServices]` class): the
+  body (an object on a controller without `[ApiController]`, a `[FromServices]` class, or a
+  `Stream`/`PipeReader`/`HttpContext` parameter that an earlier release counted as the body): the
   `body` argument is then added or dropped, in the fingerprint as in the tool. On a minimal-API
   POST/PUT/PATCH handler with an array and `[McpToolBody]`, the tool ignores `[McpToolBody]`
   (MCPGEN006) while the manifest still lists `body`.

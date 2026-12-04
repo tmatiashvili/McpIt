@@ -109,7 +109,7 @@ It is already there: `McpIt` depends on `ModelContextProtocol.AspNetCore` (1.4.0
 
 ### What exactly does the source generator produce?
 
-For each `[McpTool]` endpoint, a static class marked `[McpServerToolType]` with a method marked `[McpServerTool(Name, Title, ReadOnly, Destructive, Idempotent, OpenWorld = false)]`. Its parameters mirror the endpoint's route, query and body parameters, with `[Description]` and DataAnnotations copied over. Parameter default values are not carried over, so every parameter is listed as required in the input schema (nullable types accept `null`). It also emits `McpIt.Generated.McpItManifest` (tool names, a JSON manifest and an aggregate SHA-256 hash) and, from 1.5.0, `McpIt.Generated.McpItToolCatalog` (an `internal` build-time list of tool descriptors).
+For each `[McpTool]` endpoint, a static class marked `[McpServerToolType]` with a method marked `[McpServerTool(Name, Title, ReadOnly, Destructive, Idempotent, OpenWorld = false)]`. Its parameters mirror the endpoint's route, query and body parameters, with `[Description]` and DataAnnotations copied over. A parameter ASP.NET Core treats as optional (a default value, a nullable type, or a reference type in a `#nullable disable` context) keeps its default, or gets `= null`, so it is not in the schema's `required` list and the agent can leave it out. It also emits `McpIt.Generated.McpItManifest` (tool names, a JSON manifest and an aggregate SHA-256 hash) and, from 1.5.0, `McpIt.Generated.McpItToolCatalog` (an `internal` build-time list of tool descriptors).
 
 ### Does McpIt need an OpenAPI or Swagger document?
 

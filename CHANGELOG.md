@@ -29,6 +29,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   called `/api/orders/%7BorderId%7D/extras/~/api/extras/availability` and got a 404. The action
   template is now used alone, as MVC does, for the loopback path, the manifest `route` (and so its
   hash) and the tool catalog.
+- **Optional parameters are no longer `required`, and calls without them work**
+  ([#16](https://github.com/tmatiashvili/McpIt/issues/16)). Every parameter used to be listed
+  in `required`, and the MCP SDK refused a call that left one out (`The arguments dictionary is
+  missing a value for the required parameter ...`), which the agent saw only as a generic tool
+  error. A parameter is now optional when ASP.NET Core treats it so: a default value
+  (`string countryCode = ""`, `int page = 1`), a nullable value type (`Guid?`), a nullable
+  reference type (`string?`) and, in a `#nullable disable` context, any reference type except a
+  `[FromBody]` one. The generated tool parameter gets the same default (or `= null`), so the SDK
+  leaves it out of `required`, shows the `default` in the schema and accepts a call without it.
+  Route parameters stay required unless the token is `{x?}` or `{x=default}`; `[Required]` and
+  `[BindRequired]` always keep a parameter required; a non-nullable value type without a default
+  stays required. A null value or a value equal to the declared default is left out of the query
+  string, so the endpoint applies its own default. In the generated signature (and so in the
+  schema's property order) optional parameters now follow the required ones, which C# requires.
 
 ## [1.6.1] - 2026-12-04
 

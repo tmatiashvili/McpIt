@@ -23,7 +23,99 @@ public static class ParameterClassifier
         var typeName = p.Type.ToDisplayString(TypeFormat);
         var source = DetermineSource(p, route);
         var constraints = ExtractConstraints(p);
-        return new ParameterModel(p.Name, typeName, source, Description: GetDescriptionAttribute(p), Constraints: constraints);
+        var (emittedType, defaultValue) = Optionality(p, typeName, source, route);
+        return new ParameterModel(p.Name, emittedType, source, Description: GetDescriptionAttribute(p),
+            Constraints: constraints, DefaultValue: defaultValue);
+    }
+
+    // ---------------------------------------------------------------------------
+    // Optional parameters (issue #16). A parameter is optional when MVC would not require it:
+    // it has a default value, is a nullable value type, is an annotated nullable reference type,
+    // or is a reference type in a nullable-oblivious context (not for [FromBody], which MVC still
+    // requires there). Route parameters are optional only for {x?} / {x=default} tokens.
+    // [Required] and [BindRequired] always keep a parameter required. An optional parameter gets
+    // a default value in the generated signature, so the MCP SDK leaves it out of "required" and
+    // accepts a call without it; a reference/value type defaulting to null becomes nullable.
+    // ---------------------------------------------------------------------------
+
+    private const string RequiredAttributeFqn = "System.ComponentModel.DataAnnotations.RequiredAttribute";
+    private const string BindRequiredAttributeFqn = "Microsoft.AspNetCore.Mvc.ModelBinding.BindRequiredAttribute";
+
+    private static (string TypeName, string? DefaultValue) Optionality(
+        IParameterSymbol p, string typeName, ParameterSource source, string route)
+    {
+        if (HasAttribute(p, RequiredAttributeFqn) || HasAttribute(p, BindRequiredAttributeFqn))
+            return (typeName, null);
+
+        if (source == ParameterSource.Route)
+        {
+            var token = RouteTokens.FindParameter(route, p.Name);
+            if (token is not { CanBeOmitted: true }) return (typeName, null);
+            if (p.HasExplicitDefaultValue) return (typeName, FormatDefault(p));
+            return (MakeNullable(typeName), "null");
+        }
+
+        if (p.HasExplicitDefaultValue)
+        {
+            var value = FormatDefault(p);
+            // `string s = null` in an oblivious context: emit `string? s = null` (no CS8625).
+            return (value == "null" ? MakeNullable(typeName) : typeName, value);
+        }
+
+        if (IsNullableValueType(p.Type)) return (typeName, "null");
+
+        if (p.Type.IsReferenceType)
+        {
+            if (p.NullableAnnotation == NullableAnnotation.Annotated) return (MakeNullable(typeName), "null");
+            if (p.NullableAnnotation == NullableAnnotation.None && source != ParameterSource.Body)
+                return (MakeNullable(typeName), "null");
+        }
+
+        return (typeName, null);
+    }
+
+    private static bool HasAttribute(IParameterSymbol p, string fqn) =>
+        p.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == fqn);
+
+    private static bool IsNullableValueType(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsGenericType: true } g &&
+        g.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T;
+
+    private static string MakeNullable(string typeName) =>
+        typeName.EndsWith("?", System.StringComparison.Ordinal) ? typeName : typeName + "?";
+
+    // The parameter's compile-time default as a C# expression valid for the generated parameter.
+    private static string FormatDefault(IParameterSymbol p)
+    {
+        var value = p.ExplicitDefaultValue;
+        var type = p.Type;
+        if (value is null)
+            return type.IsReferenceType || IsNullableValueType(type) ? "null" : "default";
+
+        var underlying = IsNullableValueType(type) ? ((INamedTypeSymbol)type).TypeArguments[0] : type;
+        if (underlying.TypeKind == TypeKind.Enum)
+            return "(" + FormatType(underlying) + ")(" +
+                System.Convert.ToString(value, CultureInfo.InvariantCulture) + ")";
+
+        return value switch
+        {
+            string s => Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(s, quote: true),
+            char c => Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(c, quote: true),
+            bool b => b ? "true" : "false",
+            float f => float.IsNaN(f) ? "float.NaN"
+                : float.IsPositiveInfinity(f) ? "float.PositiveInfinity"
+                : float.IsNegativeInfinity(f) ? "float.NegativeInfinity"
+                : f.ToString("R", CultureInfo.InvariantCulture) + "F",
+            double d => double.IsNaN(d) ? "double.NaN"
+                : double.IsPositiveInfinity(d) ? "double.PositiveInfinity"
+                : double.IsNegativeInfinity(d) ? "double.NegativeInfinity"
+                : d.ToString("R", CultureInfo.InvariantCulture) + "D",
+            decimal m => m.ToString(CultureInfo.InvariantCulture) + "M",
+            long l => l.ToString(CultureInfo.InvariantCulture) + "L",
+            ulong ul => ul.ToString(CultureInfo.InvariantCulture) + "UL",
+            uint ui => ui.ToString(CultureInfo.InvariantCulture) + "U",
+            _ => System.Convert.ToString(value, CultureInfo.InvariantCulture) ?? "default",
+        };
     }
 
     // [Description("...")] on the action/handler parameter. An XML <param> description, applied

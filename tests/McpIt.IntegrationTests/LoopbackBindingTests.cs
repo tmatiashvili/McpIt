@@ -79,6 +79,30 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
         Assert.Equal("file:docs/read me.txt", await Call("binding_getFile", new() { ["path"] = "docs/read me.txt" }));
     }
 
+    // ------------------------------------------------------------------ #16 optional parameters
+
+    [Fact]
+    public async Task Optional_parameters_are_not_required_and_calls_without_them_work()
+    {
+        var tools = await _client!.ListToolsAsync();
+        var schema = Assert.Single(tools, t => t.Name == "binding_countries").ProtocolTool.InputSchema;
+        var required = schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()!).OrderBy(x => x).ToArray();
+        Assert.Equal(["onlyHotels", "salesMode"], required);
+
+        Assert.Equal(
+            "onlyHotels=True;salesMode=b2c;city=-;country=[];page=1;raw=?onlyHotels=True&salesMode=b2c",
+            await Call("binding_countries", new() { ["onlyHotels"] = true, ["salesMode"] = "b2c" }));
+
+        Assert.Equal(
+            "onlyHotels=False;salesMode=b2b;city=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301;country=[TR];page=2;" +
+            "raw=?onlyHotels=False&salesMode=b2b&departureCityId=3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301&countryCode=TR&page=2",
+            await Call("binding_countries", new()
+            {
+                ["onlyHotels"] = false, ["salesMode"] = "b2b", ["page"] = 2,
+                ["departureCityId"] = "3f25e3c4-0c1b-4d6e-9a51-7f1e2d3c3301", ["countryCode"] = "TR",
+            }));
+    }
+
     [Fact]
     public async Task Catch_all_route_parameter_cannot_climb_out_of_the_route()
     {

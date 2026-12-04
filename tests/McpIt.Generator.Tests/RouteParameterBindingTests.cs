@@ -216,4 +216,84 @@ public class RouteParameterBindingTests
 
         Assert.Contains("api/orders/{orderId:guid}/lines/{lineNo:int:min(1)}/{**rest}", result.AllGeneratedSource);
     }
+
+    // ------------------------------------------- #16: optional / defaulted route tokens
+
+    [Fact]
+    public void Optional_action_route_token_is_substituted_and_may_be_left_out()
+    {
+        var runner = GeneratedToolRunner.Compile(Usings + """
+            [ApiController]
+            public class PagesController : ControllerBase
+            {
+                /// <summary>A page.</summary>
+                [HttpGet("api/pages/{slug?}")]
+                [McpTool]
+                public IActionResult Get(string? slug) => Ok(slug);
+            }
+            """);
+
+        Assert.Equal("api/pages/about", runner.Call("Demo.Generated.PagesController_Get_Tool", new() { ["slug"] = "about" }).Path);
+        Assert.Equal("api/pages/", runner.Call("Demo.Generated.PagesController_Get_Tool").Path);
+        Assert.Empty(runner.Required("Demo.Generated.PagesController_Get_Tool"));
+    }
+
+    [Fact]
+    public void Defaulted_action_route_token_uses_the_value_or_the_route_default()
+    {
+        var runner = GeneratedToolRunner.Compile(Usings + """
+            [ApiController]
+            public class PagesController : ControllerBase
+            {
+                /// <summary>A page of results.</summary>
+                [HttpGet("api/results/{page:int=5}")]
+                [McpTool]
+                public IActionResult Get(int page) => Ok(page);
+            }
+            """);
+
+        Assert.Equal("api/results/2", runner.Call("Demo.Generated.PagesController_Get_Tool", new() { ["page"] = 2 }).Path);
+        Assert.Equal("api/results/5", runner.Call("Demo.Generated.PagesController_Get_Tool").Path);
+        Assert.Empty(runner.Required("Demo.Generated.PagesController_Get_Tool"));
+    }
+
+    [Fact]
+    public void Defaulted_controller_route_token_and_catch_all_are_substituted()
+    {
+        var runner = GeneratedToolRunner.Compile(Usings + """
+            [ApiController]
+            [Route("api/{tenant=main}")]
+            public class DocsController : ControllerBase
+            {
+                /// <summary>A document.</summary>
+                [HttpGet("docs/{**rest}")]
+                [McpTool]
+                public IActionResult Get(string? tenant, string rest) => Ok(rest);
+            }
+            """);
+
+        const string tool = "Demo.Generated.DocsController_Get_Tool";
+        var call = runner.Call(tool, new() { ["tenant"] = "acme", ["rest"] = "a/b" });
+        Assert.Equal("api/acme/docs/a/b", call.Path);
+        Assert.Null(call.Query);
+        Assert.Equal("api/main/docs/a/b", runner.Call(tool, new() { ["rest"] = "a/b" }).Path);
+        Assert.Equal(["rest"], runner.Required(tool));
+    }
+
+    [Fact]
+    public void Plain_route_token_stays_required_even_for_a_nullable_argument()
+    {
+        var runner = GeneratedToolRunner.Compile(Usings + """
+            [ApiController]
+            public class PagesController : ControllerBase
+            {
+                /// <summary>A page.</summary>
+                [HttpGet("api/pages/{slug}")]
+                [McpTool]
+                public IActionResult Get(string? slug) => Ok(slug);
+            }
+            """);
+
+        Assert.Equal(["slug"], runner.Required("Demo.Generated.PagesController_Get_Tool"));
+    }
 }

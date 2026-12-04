@@ -54,7 +54,10 @@ public static class Emitter
         if (model.RequiredScope is not null)
             allParams.Add("global::Microsoft.AspNetCore.Http.IHttpContextAccessor httpContextAccessor");
 
-        allParams.AddRange(model.Parameters.Select(EmitParameter));
+        // Optional parameters (with a default) must follow required ones in C#; a stable partition
+        // keeps source order otherwise (issue #16).
+        allParams.AddRange(model.Parameters.Where(p => !p.IsOptional).Select(EmitParameter));
+        allParams.AddRange(model.Parameters.Where(p => p.IsOptional).Select(EmitParameter));
         allParams.Add("global::System.Threading.CancellationToken cancellationToken = default");
         var paramList = string.Join(",\n            ", allParams);
 
@@ -152,7 +155,9 @@ public static class Emitter
 
     private static string EmitParameter(ParameterModel p)
     {
-        var decl = $"{p.TypeFullyQualified} {p.Name}";
+        var decl = p.IsOptional
+            ? $"{p.TypeFullyQualified} {p.Name} = {p.DefaultValue}"
+            : $"{p.TypeFullyQualified} {p.Name}";
 
         if (string.IsNullOrEmpty(p.Constraints))
         {
@@ -440,11 +445,20 @@ public static class Emitter
             // value types (int, double, bool ...) can never be null, so the compiler rejects
             // the `x is null` pattern with CS0037. Non-nullable reference types are treated
             // the same way -- they always contribute a query-string entry.
-            if (!p.TypeFullyQualified.EndsWith("?", System.StringComparison.Ordinal))
+            var nullable = p.TypeFullyQualified.EndsWith("?", System.StringComparison.Ordinal);
+
+            // An optional parameter left at its declared default is omitted: the endpoint applies
+            // the same default, and an empty value ("countryCode=") could bind differently (#16).
+            var omitWhen = new List<string>();
+            if (nullable) omitWhen.Add($"{p.Name} is null");
+            if (p.IsOptional && p.DefaultValue != "null")
+                omitWhen.Add($"global::System.Collections.Generic.EqualityComparer<{p.TypeFullyQualified}>.Default.Equals({p.Name}, {p.DefaultValue})");
+
+            if (omitWhen.Count == 0)
                 return $"\"{p.Name}=\" + {convertExpr}";
 
             // Nullable types: omit the entry from the query string when the value is null.
-            return $"(({p.Name} is null) ? null : \"{p.Name}=\" + {convertExpr})";
+            return $"(({string.Join(" || ", omitWhen)}) ? null : \"{p.Name}=\" + {convertExpr})";
         });
 
         var arrayExpr = "new string?[] { " + string.Join(", ", parts) + " }";

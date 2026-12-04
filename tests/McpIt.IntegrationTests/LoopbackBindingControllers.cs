@@ -32,4 +32,15 @@ public class BindingItemsController : ControllerBase
     [HttpGet("binding/files/{**path}")]
     [McpTool(Name = "binding_getFile")]
     public string File(string path) => $"file:{path}";
+
+    /// <summary>Echoes optional query parameters (issue #16 repro).</summary>
+    /// <param name="onlyHotels">Required flag.</param>
+    /// <param name="salesMode">Required sales mode.</param>
+    /// <param name="departureCityId">Optional city.</param>
+    /// <param name="countryCode">Optional country code.</param>
+    /// <param name="page">Optional page.</param>
+    [HttpGet("binding/countries")]
+    [McpTool(Name = "binding_countries")]
+    public string Countries(bool onlyHotels, string salesMode, Guid? departureCityId, string countryCode = "", int page = 1)
+        => $"onlyHotels={onlyHotels};salesMode={salesMode};city={departureCityId?.ToString() ?? "-"};country=[{countryCode}];page={page};raw={Request.QueryString}";
 }

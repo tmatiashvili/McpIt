@@ -14,7 +14,14 @@ public sealed record ParameterModel(
     // (req | range:MIN:MAX | strlen:MIN:MAX | minlen:N | maxlen:N | regex:PATTERN)
     // where regex is always last (patterns can contain '|').
     // Null when no supported DataAnnotation attributes are present.
-    string? Constraints = null);
+    string? Constraints = null,
+    // C# expression for the generated parameter's default value (e.g. "null", "1", "\"\"");
+    // non-null when MVC treats the parameter as optional (issue #16), so the MCP SDK leaves it
+    // out of "required" and accepts a call without it. Null for a required parameter.
+    string? DefaultValue = null)
+{
+    public bool IsOptional => DefaultValue is not null;
+}
 
 public sealed record EndpointModel(
     string Namespace,

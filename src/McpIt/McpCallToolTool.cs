@@ -23,8 +23,9 @@ namespace McpIt;
 /// </para>
 /// <para>
 /// <see cref="InvokeAsync"/> is only reached when the filter is not installed (for example when
-/// this tool is registered by hand); it then performs the same rewrite and invokes the target
-/// tool directly, without the request filters.
+/// this tool is registered by hand). It then fails closed with a tool error: invoking the target
+/// directly would skip the call-tool filters (authorization, scope gates) that a direct
+/// <c>tools/call</c> of that tool runs through.
 /// </para>
 /// <para>Hand-built input schema; no reflection, trim and Native AOT safe.</para>
 /// </remarks>
@@ -67,9 +68,11 @@ public sealed class McpCallToolTool : McpServerTool
         RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (TryRedirect(request, ProtocolTool.Name, _searchToolName, out var error))
-            return ((McpServerTool)request.MatchedPrimitive!).InvokeAsync(request, cancellationToken);
-        return new ValueTask<CallToolResult>(error!);
+        // Fail closed: without the rewrite filter, calling the target here would bypass every
+        // call-tool filter registered for it. Register this tool only through WithToolSearch.
+        return new ValueTask<CallToolResult>(Error(
+            $"{ProtocolTool.Name} is not available: it must be enabled through WithToolSearch " +
+            $"(EnableCallTool = true). Call the tool found with {_searchToolName} by its own name instead."));
     }
 
     /// <summary>

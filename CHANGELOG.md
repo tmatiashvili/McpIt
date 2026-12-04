@@ -14,8 +14,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   `[Route("api/orders/{orderId:guid}/lines")]` was sent as a JSON body on a GET. Route tokens are
   now parsed the way ASP.NET Core does: `{id:int:min(1)}`, `{x?}`, `{x=5}`, `{*rest}` and
   `{**rest}` all bind to the argument of that name (case-insensitive), at action and controller
-  level. A catch-all keeps its `/` separators; an optional or defaulted token with no value
-  becomes empty or its route default. `Guid`, `DateTimeOffset`, `TimeSpan`, `DateOnly`,
+  level. A catch-all keeps its `/` separators, escaping each segment on its own; an optional or
+  defaulted token with no value becomes empty or its route default. Route values cannot leave
+  the tool's route: a `.` or `..` value or segment, and in a catch-all a backslash or a
+  percent-encoded dot, slash or backslash, is refused with a tool error (HttpClient would
+  otherwise normalize `../../admin` into a call to another endpoint, with any forwarded
+  credentials). A plain `{id}` value is always one escaped segment (`a/b` goes out as `a%2Fb`). `Guid`, `DateTimeOffset`, `TimeSpan`, `DateOnly`,
   `TimeOnly`, `Uri` and `Version` arguments are now route or query values, never a JSON body.
   The manifest `route` keeps the declared template.
 - **Action routes starting with `~/` or `/` replace the controller prefix**

@@ -68,7 +68,7 @@ public sealed class GeneratedToolRunner
     /// default value, as the MCP SDK does for an argument the caller left out; a parameter with
     /// no default that is left out fails the test.
     /// </summary>
-    public RecordedCall Call(string generatedTypeName, IDictionary<string, object?>? args = null)
+    public RecordedCall Call(string generatedTypeName, Dictionary<string, object?>? args = null)
     {
         args ??= new Dictionary<string, object?>();
         var invoker = new RecordingInvoker();

@@ -78,4 +78,14 @@ public sealed class LoopbackBindingTests : IAsyncLifetime
     {
         Assert.Equal("file:docs/read me.txt", await Call("binding_getFile", new() { ["path"] = "docs/read me.txt" }));
     }
+
+    [Fact]
+    public async Task Catch_all_route_parameter_cannot_climb_out_of_the_route()
+    {
+        var result = await _client!.CallToolAsync("binding_getFile", new Dictionary<string, object?> { ["path"] = "../../items/5" });
+
+        Assert.True(result.IsError);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.Contains("route parameter 'path'", text);
+    }
 }

@@ -85,6 +85,51 @@ public class RouteParameterBindingTests
         Assert.Null(call.Query);
     }
 
+    [Theory]
+    [InlineData("../x")]
+    [InlineData("a/../../b")]
+    [InlineData("..%2Fx")]
+    [InlineData("%2e%2e/x")]
+    [InlineData("a\\..\\b")]
+    public void Catch_all_route_value_with_dot_segments_is_refused(string value)
+    {
+        var runner = GeneratedToolRunner.Compile(Usings + """
+            [ApiController]
+            public class FilesController : ControllerBase
+            {
+                /// <summary>A file.</summary>
+                [HttpGet("api/files/{**path}")]
+                [McpTool]
+                public IActionResult Get(string path) => Ok(path);
+            }
+            """);
+
+        var ex = Assert.ThrowsAny<Exception>(() =>
+            runner.Call("Demo.Generated.FilesController_Get_Tool", new() { ["path"] = value }));
+        Assert.IsType<ModelContextProtocol.McpException>(ex.InnerException ?? ex);
+        Assert.Equal("api/files/a/b/c.txt",
+            runner.Call("Demo.Generated.FilesController_Get_Tool", new() { ["path"] = "a/b/c.txt" }).Path);
+    }
+
+    [Theory]
+    [InlineData("a/b", "api/items/a%2Fb")]
+    [InlineData("../admin", "api/items/..%2Fadmin")]
+    public void Normal_route_value_stays_one_escaped_segment(string value, string expected)
+    {
+        var call = CallSingle("""
+            [ApiController]
+            public class ItemsController : ControllerBase
+            {
+                /// <summary>One item.</summary>
+                [HttpGet("api/items/{code}")]
+                [McpTool]
+                public IActionResult Get(string code) => Ok(code);
+            }
+            """, "ItemsController_Get_Tool", new() { ["code"] = value });
+
+        Assert.Equal(expected, call.Path);
+    }
+
     // ------------------------------------------------------------ #13: controller-level tokens
 
     [Fact]

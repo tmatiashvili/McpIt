@@ -410,9 +410,11 @@ public static class Emitter
     // segments, as MVC's {**rest} expects.
     private static string RouteValueExpression(ParameterModel param, RouteParameterToken token)
     {
-        var escaped = "global::System.Uri.EscapeDataString(global::System.Convert.ToString(" + param.Name +
-            ", global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty)";
-        if (token.IsCatchAll) escaped = "(" + escaped + ".Replace(\"%2F\", \"/\"))";
+        // McpIt.RouteValues refuses "." / ".." segments (and, for a catch-all, backslashes and
+        // percent-encoded dots/slashes): HttpClient would normalize them and the loopback call
+        // would leave this tool's route.
+        var escaped = "global::McpIt.RouteValues." + (token.IsCatchAll ? "CatchAll" : "Segment") +
+            "(" + Literal(param.Name) + ", " + param.Name + ")";
         if (!token.CanBeOmitted) return escaped;
 
         // An optional or defaulted token left out by the caller: the route default, or nothing.

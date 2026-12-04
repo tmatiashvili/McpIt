@@ -22,6 +22,15 @@
     <WarningsAsErrors>$(WarningsAsErrors);IL2026;IL3050</WarningsAsErrors>
   </PropertyGroup>
 
+  <!-- Native AOT for this project only, and only on `dotnet publish` (which sets _IsPublishing),
+       so `dotnet build McpIt.slnx` does not restore the ILCompiler package. Passing
+       -p:PublishAot=true on the command line instead would make it a global property that also
+       reaches the netstandard2.0 projects referenced here and fail with NETSDK1207 (#26).
+       Used by benchmarks/aot-publish-smoke.sh. -->
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\..\src\McpIt\McpIt.csproj" />

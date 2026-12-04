@@ -22,6 +22,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   Which parameters are query parameters is unchanged: put `[FromQuery]` on a collection parameter
   of an `[ApiController]` action, since without it ASP.NET Core expects the collection in the
   request body.
+- **`benchmarks/aot-publish-smoke.sh` can pass again, and CI runs it**
+  ([#26](https://github.com/tmatiashvili/McpIt/issues/26)). The script passed
+  `-p:PublishAot=true` on the command line, a global property that also reached the netstandard2.0
+  projects `McpIt.AotCheck` references, so every run failed with `NETSDK1207` before anything was
+  compiled. `PublishAot` is now set in `McpIt.AotCheck.csproj`, only when the project is published,
+  so `dotnet build McpIt.slnx` is unchanged. The script also deletes the previous ILC output
+  before publishing (a failed ILC run left an object file that made the next run skip native
+  compilation and pass), still scans the output when the publish fails, matches McpIt-origin
+  diagnostics by source path, member and assembly name instead of any line containing "McpIt"
+  (every MSBuild line ends with the project path), and covers all `IL2xxx`/`IL3xxx` codes. A new
+  `aot-smoke` CI job runs it on ubuntu-latest; it does not gate the NuGet publish.
 
 ## [1.7.0] - 2026-12-04
 

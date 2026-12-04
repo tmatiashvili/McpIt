@@ -6,6 +6,29 @@ namespace McpIt;
 public sealed class McpEndpointsOptions
 {
     /// <summary>
+    /// Name of the <see cref="System.Net.Http.HttpClient"/> the loopback invoker is built from
+    /// (a typed client registered by <c>AddMcpEndpoints</c>). Configure it by name, for example
+    /// <c>services.AddHttpClient(McpEndpointsOptions.HttpClientName).AddStandardResilienceHandler()</c>,
+    /// or use the <c>AddMcpEndpoints(configure, configureHttpClient)</c> overload.
+    /// </summary>
+    public const string HttpClientName = nameof(IMcpEndpointInvoker);
+
+    /// <summary>
+    /// How long a loopback call may take before it fails. <c>null</c> (the default) keeps
+    /// <see cref="System.Net.Http.HttpClient.Timeout"/>'s 100 seconds. Must be positive or
+    /// <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>; <c>AddMcpEndpoints</c> throws
+    /// <see cref="ArgumentOutOfRangeException"/> otherwise.
+    /// <para>
+    /// A timeout reaches the agent as a tool error saying the endpoint did not answer in time and
+    /// may still complete. It does not stop the endpoint: a write (a booking, a payment) can commit
+    /// after the agent was told the call failed, and a retry can then repeat it. Give slow write
+    /// endpoints a timeout longer than they take, and make them idempotent where you can. The MCP
+    /// request's cancellation (<c>notifications/cancelled</c>) also cancels the loopback call.
+    /// </para>
+    /// </summary>
+    public TimeSpan? Timeout { get; set; }
+
+    /// <summary>
     /// Optional explicit base address for the loopback calls the generated tools make
     /// (e.g. <c>https://localhost:5001/</c>).
     /// <para>

@@ -19,6 +19,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning fol
   `new JsonSerializerOptions(JsonSerializerDefaults.Web)` (the sample and README now do). An app
   that relies on PascalCase bodies can set its own options with no naming policy.
 
+### Added
+
+- **`McpEndpointsOptions.Timeout` and access to the loopback `HttpClient`**
+  ([#19](https://github.com/tmatiashvili/McpIt/issues/19)). Loopback calls were stuck at
+  `HttpClient`'s 100 s timeout, so a slow endpoint failed as a tool call, and a write could commit
+  after the agent was told it failed. `Timeout` (a `TimeSpan`, `Timeout.InfiniteTimeSpan`
+  allowed) sets the loopback client's timeout; `null` keeps 100 s. A timeout now reaches the agent
+  as a tool error that names the call and the limit and warns that the endpoint may still complete,
+  instead of "An error occurred invoking". The new overload
+  `AddMcpEndpoints(configure, configureHttpClient)` hands you the loopback client's
+  `IHttpClientBuilder` for resilience handlers; the client is also reachable by its name,
+  `McpEndpointsOptions.HttpClientName`. The existing `AddMcpEndpoints` signature is unchanged.
+  Cancelling the MCP request already cancelled the loopback call; this is now tested. The README
+  and the `AllowDestructive` XML doc describe the duplicate-write risk of timeouts and retries.
+
 ### Fixed
 
 - **`SerializerOptions` without a `TypeInfoResolver` no longer makes every body tool call throw**

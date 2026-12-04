@@ -222,6 +222,22 @@ options.ThrowOnUnsuccessfulResponse = true;   // non-2xx throws McpEndpointInvoc
 
 ---
 
+## Loopback timeouts and resilience
+
+A loopback call fails after `HttpClient`'s 100 seconds unless you set `Timeout` (`Timeout.InfiniteTimeSpan` is allowed). The agent then gets a tool error saying the endpoint did not answer in time and may still complete. Cancelling the MCP request (`notifications/cancelled`) cancels the loopback call too.
+
+```csharp
+builder.Services.AddMcpEndpoints(
+    o => o.Timeout = TimeSpan.FromMinutes(5),
+    http => http.AddStandardResilienceHandler());   // the loopback client's IHttpClientBuilder
+```
+
+The loopback `HttpClient` is a typed client named `McpEndpointsOptions.HttpClientName`, so `services.AddHttpClient(McpEndpointsOptions.HttpClientName)` reaches it as well (delegating handlers, a primary handler, Polly).
+
+**A timeout or retry does not undo a write.** When a call times out, the endpoint keeps running: a booking or payment can commit after the agent was told the call failed, and an agent (or a retry handler) that tries again makes it twice. For tools marked `AllowDestructive`, set a `Timeout` longer than the endpoint takes, make the endpoint idempotent (an idempotency key, or a check for an existing record), and keep retry handlers to idempotent requests.
+
+---
+
 ## Per-tool auth scope gate
 
 `[McpTool(RequiredScope = "...")]` makes the generated tool verify the caller's `ClaimsPrincipal` carries that OAuth scope before the loopback call. If the scope is absent the tool returns a structured JSON error immediately, without touching the endpoint.

@@ -32,6 +32,12 @@ public sealed class McpToolAttribute : Attribute
     /// destructive-acknowledged if either the action or the containing class sets
     /// <c>AllowDestructive = true</c>.
     /// </para>
+    /// <para>
+    /// A loopback call that times out (<c>McpEndpointsOptions.Timeout</c>, 100 s by default) or is
+    /// cancelled does not stop the endpoint: the write can still commit after the agent was told the
+    /// call failed, and a retry by the agent or a resilience handler repeats it. Give slow write
+    /// endpoints a longer timeout and make them idempotent where possible.
+    /// </para>
     /// </summary>
     public bool AllowDestructive { get; set; }
 

@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using ModelContextProtocol;
 
 namespace McpIt;
 
@@ -202,6 +203,16 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         CopyHeader(incoming, request, XRealIp);
     }
 
+    private static string FormatDuration(TimeSpan t)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (t.TotalSeconds < 1)
+            return ((int)t.TotalMilliseconds).ToString(inv) + " ms";
+        if (t.TotalMinutes >= 1 && t.Seconds == 0 && t.Milliseconds == 0)
+            return ((long)t.TotalMinutes).ToString(inv) + " min";
+        return t.TotalSeconds.ToString("0.###", inv) + " s";
+    }
+
     private static void CopyHeader(IHeaderDictionary incoming, HttpRequestMessage request, string name)
     {
         if (incoming.TryGetValue(name, out var values) && values.Count > 0)
@@ -262,7 +273,24 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
 
         ForwardHeaders(request);
 
-        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Not the caller's cancellation, so HttpClient.Timeout elapsed. Without this the agent
+            // sees only "An error occurred invoking"; McpException's message is passed to the client.
+            activity?.SetStatus(ActivityStatusCode.Error, "timeout");
+            throw new McpException(
+                $"The endpoint call {httpMethod} /{path} did not answer within {FormatDuration(_http.Timeout)} " +
+                "(McpEndpointsOptions.Timeout) and was abandoned. The endpoint may still complete it: " +
+                "check its effect before retrying a call that changes data.",
+                ex);
+        }
+
+        using var _ = response;
         var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
         activity?.SetTag("http.response.status_code", (int)response.StatusCode);

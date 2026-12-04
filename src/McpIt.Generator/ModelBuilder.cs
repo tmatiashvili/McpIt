@@ -72,7 +72,7 @@ public static class ModelBuilder
 
         var (httpMethod, methodRoute) = GetVerbAndRoute(method);
         var classRoute = RouteTokens.GetClassRoute(method.ContainingType);
-        var route = CombineRoutes(classRoute, methodRoute);
+        var route = RouteTokens.CombineControllerRoute(classRoute, methodRoute);
 
         // Expand MVC route tokens ([controller], [action], [area]) so the loopback path matches
         // the URL MVC actually registers; otherwise the call 404s on the literal "[controller]".
@@ -147,7 +147,19 @@ public static class ModelBuilder
             UndescribedParameters: new EquatableArray<string>(undescribed),
             UnstrippedToolName: unstrippedToolName,
             UnstrippedTitle: unstrippedTitle,
-            ToolBodyConflict: bodyConflict);
+            ToolBodyConflict: bodyConflict,
+            OutputSchema: ResolveOutputSchema(method, mcpAttr, classMcpAttr, outputMaxLength, outputFields, outputMaxItems));
+    }
+
+    // The tool's outputSchema type (issue #22): off with [McpTool(StructuredOutput = false)] and when
+    // [McpToolOutput] shaping is on, because a shaped answer no longer matches the result type's schema.
+    private static OutputSchemaInfo? ResolveOutputSchema(
+        IMethodSymbol method, AttributeData? actionAttr, AttributeData? classAttr,
+        int? maxLength, string[] fields, int? maxItems)
+    {
+        if (maxLength.HasValue || fields.Length > 0 || maxItems.HasValue) return null;
+        if (!StructuredOutput.Enabled(actionAttr, classAttr)) return null;
+        return StructuredOutput.Resolve(method.ReturnType, method, method.ContainingAssembly);
     }
 
     // Reads Category/Keywords/Priority from [McpTool]. Category on the controller class is a
@@ -283,7 +295,7 @@ public static class ModelBuilder
             foreach (var paramEl in doc.Descendants("param"))
             {
                 var name = paramEl.Attribute("name")?.Value;
-                var text = paramEl.Value.Trim();
+                var text = DocText.Render(paramEl);
                 if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(text))
                     result[name!] = text;
             }
@@ -428,7 +440,7 @@ public static class ModelBuilder
         try
         {
             var summary = XDocument.Parse(xml).Descendants("summary").FirstOrDefault();
-            var text = summary?.Value.Trim();
+            var text = DocText.Render(summary);
             return string.IsNullOrWhiteSpace(text) ? null : text;
         }
         catch
@@ -582,7 +594,34 @@ public static class ModelBuilder
             Keywords: new EquatableArray<string>(keywords),
             Priority: priority,
             UndescribedParameters: new EquatableArray<string>(undescribed),
-            ToolBodyConflict: bodyConflict);
+            ToolBodyConflict: bodyConflict,
+            OutputSchema: ReadAttrNullableBoolArg(mcpAttrSyntax, "StructuredOutput") == false
+                ? null
+                : ResolveLambdaOutputSchema(lambda, semanticModel, compilation, ct));
+    }
+
+    // The lambda's return type (issue #22): from its method symbol when Roslyn binds one, otherwise
+    // from its natural delegate type (C# 10+), e.g. Func<int, Order> for (int id) => new Order().
+    private static OutputSchemaInfo? ResolveLambdaOutputSchema(
+        LambdaExpressionSyntax lambda, SemanticModel semanticModel, Compilation compilation,
+        System.Threading.CancellationToken ct)
+    {
+        var symbol = semanticModel.GetSymbolInfo(lambda, ct).Symbol as IMethodSymbol;
+        var returnType = symbol?.ReturnType
+            ?? (semanticModel.GetTypeInfo(lambda, ct).Type as INamedTypeSymbol)?.DelegateInvokeMethod?.ReturnType;
+        return StructuredOutput.Resolve(returnType, symbol, compilation.Assembly);
+    }
+
+    // Reads a bool literal named argument; null when absent or not a bool literal.
+    private static bool? ReadAttrNullableBoolArg(AttributeSyntax attr, string argName)
+    {
+        if (attr.ArgumentList is null) return null;
+        foreach (var arg in attr.ArgumentList.Arguments)
+        {
+            if (arg.NameEquals?.Name.Identifier.Text == argName && arg.Expression is LiteralExpressionSyntax lit)
+                return lit.Token.ValueText switch { "true" => true, "false" => false, _ => null };
+        }
+        return null;
     }
 
     // Adds the [McpToolBody] argument (if any) to a symbol-based model's parameters. A body
@@ -885,7 +924,8 @@ public static class ModelBuilder
             UndescribedParameters: new EquatableArray<string>(undescribed),
             UnstrippedToolName: unstrippedToolName,
             UnstrippedTitle: unstrippedTitle,
-            ToolBodyConflict: bodyConflict);
+            ToolBodyConflict: bodyConflict,
+            OutputSchema: ResolveOutputSchema(handler, mcpAttr, classAttr: null, outputMaxLength, outputFields, outputMaxItems));
     }
 
     /// <summary>

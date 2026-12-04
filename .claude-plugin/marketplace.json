@@ -13,7 +13,7 @@
       "description": "Teaches the agent to add McpIt to an ASP.NET Core project: install, Program.cs wiring, choosing and annotating endpoints with [McpTool], output trimming, auth forwarding and MCPGEN diagnostics.",
       "source": "./",
       "strict": false,
-      "version": "1.6.1",
+      "version": "1.7.0",
       "license": "MIT",
       "homepage": "https://github.com/norequest/McpIt",
       "repository": "https://github.com/norequest/McpIt",

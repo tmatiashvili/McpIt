@@ -18,6 +18,8 @@ using System.Text.Json.Serialization;
 //      code path is IL2026/IL3050-clean when the consumer supplies a source-generated
 //      JsonSerializerContext via McpEndpointsOptions.SerializerOptions.
 //      NOTE: zero-config AOT is impossible; this test exercises the CONTEXT-BACKED path.
+//   5. McpToolResults.Create -- builds text, image, embedded-resource and isError tool results.
+//   6. McpToolResults.Create with McpStructuredContent -- structuredContent for object/array answers.
 
 // 1. OutputShaper.Shape: project an object to a subset of top-level fields.
 const string productJson =
@@ -85,6 +87,48 @@ var sampleBody = new AotBodySample("Widget Pro", 5);
 var bodyTypeInfo = bodyOpts.GetTypeInfo(typeof(AotBodySample));
 var bodyJson = JsonSerializer.Serialize(sampleBody, bodyTypeInfo);
 Console.WriteLine($"body-path:  {bodyJson}");
+
+// 5. Tool results (#17, #18): McpToolResults builds the CallToolResult a generated tool returns from
+//    the endpoint's answer (text, binary content blocks, isError results) without reflection.
+var resultOptions = new McpEndpointsOptions();
+var okText = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "application/json", Text = productJson },
+    new McpToolOutputShape(maxLength: null, fields: ["id"], maxItems: null), resultOptions);
+var image = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "image/png", Body = new byte[] { 0x89, 0x50, 0x4E, 0x47 } },
+    null, resultOptions);
+var pdf = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "application/pdf", RequestPath = "/r.pdf", Body = new byte[] { 0x25, 0x50 } },
+    null, resultOptions);
+var error = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 404, Text = "missing" }, null, resultOptions);
+Console.WriteLine(
+    $"results:    text={okText.Content[0].Type} image={image.Content[0].Type} pdf={pdf.Content[0].Type} " +
+    $"error={error.IsError} ({McpToolResults.FormatError(new McpEndpointResponse { StatusCode = 404 }, resultOptions)})");
+
+// 6. Structured content (#22): a JSON object answer, and a JSON array answer wrapped as
+//    {"result": [...]}, parsed with JsonDocument/Utf8JsonWriter only (reflection-free).
+var structuredObject = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "application/json", Text = productJson },
+    new McpToolOutputShape(null, null, null, McpStructuredContent.Object), resultOptions);
+var structuredArray = McpToolResults.Create(
+    new McpEndpointResponse { StatusCode = 200, MediaType = "application/json", Text = arrayJson },
+    new McpToolOutputShape(null, null, null, McpStructuredContent.Array), resultOptions);
+Console.WriteLine(
+    $"structured: object={structuredObject.StructuredContent?.GetProperty("id")} " +
+    $"array={structuredArray.StructuredContent?.GetProperty("result").GetArrayLength()}");
+
+// 7. File uploads (#23): McpFormBody builds the multipart/form-data body generated tools send for
+//    IFormFile / [FromForm] arguments without reflection or JSON serialization.
+using (var multipart = new McpFormBody()
+    .AddField("OrderId", Guid.Empty)
+    .AddField("Codes", new[] { 1, 2 })
+    .AddFile("File", new McpFileArgument { FileName = "a.txt", ContentType = "text/plain", ContentBase64 = "aGk=" })
+    .AddFiles("Attachments", [new McpFileArgument { FileName = "b.bin", ContentBase64 = "AAE=" }])
+    .ToMultipartContent(McpFormBody.DefaultMaxUploadBytes))
+{
+    Console.WriteLine($"multipart:  {multipart.Headers.ContentType?.MediaType} parts={multipart.Count()}");
+}
 
 // Source-generated context covering the AotBodySample type used in section 4 above.
 // The [JsonSerializable] attribute triggers the STJ source generator at compile time,

@@ -13,7 +13,7 @@ public class OutputShapingEmitTests
         """;
 
     [Fact]
-    public void Tool_with_output_attribute_generates_async_shaper_call()
+    public void Tool_with_output_attribute_passes_the_shape_to_the_invoker()
     {
         var src = Wrap("""
             /// <summary>Gets an order.</summary>
@@ -25,16 +25,14 @@ public class OutputShapingEmitTests
         var result = GeneratorTestHarness.Run(src);
         var generated = result.AllGeneratedSource;
 
-        Assert.Contains("async global::System.Threading.Tasks.Task<string>", generated);
-        Assert.Contains("global::McpIt.OutputShaper.Shape", generated);
-        Assert.Contains("await invoker.InvokeAsync", generated);
-        Assert.Contains("500", generated);
-        Assert.Contains("\"id\"", generated);
-        Assert.Contains("\"status\"", generated);
+        // The invoker shapes successful text answers only; errors and binary content are not shaped.
+        Assert.DoesNotContain("OutputShaper", generated);
+        Assert.Contains("return invoker.InvokeToolAsync(", generated);
+        Assert.Contains("new global::McpIt.McpToolOutputShape(500, new string[] { \"id\", \"status\" }, null)", generated);
     }
 
     [Fact]
-    public void Tool_without_output_attribute_stays_non_async()
+    public void Tool_without_output_attribute_passes_no_shape()
     {
         var src = Wrap("""
             /// <summary>Gets an order.</summary>
@@ -45,9 +43,9 @@ public class OutputShapingEmitTests
         var result = GeneratorTestHarness.Run(src);
         var generated = result.AllGeneratedSource;
 
-        Assert.DoesNotContain("async global::System.Threading.Tasks.Task<string>", generated);
-        Assert.DoesNotContain("OutputShaper", generated);
-        Assert.Contains("return invoker.InvokeAsync", generated);
+        Assert.DoesNotContain("async ", generated);
+        Assert.DoesNotContain("McpToolOutputShape", generated);
+        Assert.Contains("return invoker.InvokeToolAsync(\"GET\", __path, __query, (object?)null, (global::System.Type?)null, null, cancellationToken)", generated);
     }
 
     [Fact]
@@ -69,7 +67,7 @@ public class OutputShapingEmitTests
     }
 
     [Fact]
-    public void Output_attribute_only_maxlength_generates_async_with_null_fields()
+    public void Output_attribute_only_maxlength_passes_null_fields()
     {
         var src = Wrap("""
             /// <summary>Gets an order.</summary>
@@ -81,8 +79,6 @@ public class OutputShapingEmitTests
         var result = GeneratorTestHarness.Run(src);
         var generated = result.AllGeneratedSource;
 
-        Assert.Contains("async global::System.Threading.Tasks.Task<string>", generated);
-        Assert.Contains("global::McpIt.OutputShaper.Shape", generated);
-        Assert.Contains("100", generated);
+        Assert.Contains("new global::McpIt.McpToolOutputShape(100, null, null)", generated);
     }
 }

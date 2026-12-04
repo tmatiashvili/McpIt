@@ -40,9 +40,18 @@ public static class GeneratorTestHarness
             typeof(Microsoft.AspNetCore.Mvc.RouteAttribute),
             typeof(Microsoft.AspNetCore.Mvc.ApiControllerAttribute),
             typeof(Microsoft.AspNetCore.Mvc.FromBodyAttribute),
+            // IActionResult lives in Mvc.Abstractions; lets test actions return it.
+            typeof(Microsoft.AspNetCore.Mvc.IActionResult),
             typeof(McpIt.IMcpEndpointInvoker),
             // Required so generated scope-gated tools that reference IHttpContextAccessor compile.
             typeof(Microsoft.AspNetCore.Http.IHttpContextAccessor),
+            // Minimal-API typed results (Ok<T>, Results<...>) and IResult, for #22 output schemas.
+            typeof(Microsoft.AspNetCore.Http.HttpResults.Ok<>),
+            typeof(Microsoft.AspNetCore.Http.IResult),
+            // File uploads (#23): IFormFile / IFormFileCollection and [FromForm].
+            typeof(Microsoft.AspNetCore.Http.IFormFile),
+            typeof(Microsoft.AspNetCore.Mvc.FromFormAttribute),
+            typeof(Microsoft.AspNetCore.Mvc.BindPropertyAttribute),
         };
 
         var extraRefs = extraTypes

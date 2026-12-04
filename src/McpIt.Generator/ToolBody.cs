@@ -51,7 +51,7 @@ internal static class ToolBody
     {
         if (bodyType is null) return (parameters, null, null);
 
-        var existingBody = parameters.FirstOrDefault(p => p.Source == ParameterSource.Body);
+        var existingBody = parameters.FirstOrDefault(p => p.Source is ParameterSource.Body or ParameterSource.Form);
         if (existingBody is not null) return (parameters, null, existingBody.Name);
 
         var name = ChooseName(parameters.Select(p => p.Name));

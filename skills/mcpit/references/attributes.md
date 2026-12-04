@@ -3,19 +3,36 @@
 ## `[McpTool]`
 
 On a controller action, a named minimal-API handler method, or an inline lambda. On a controller
-class it only sets defaults (`NamePrefix`, `Category`) for that class's annotated actions and
+class it only sets defaults (`NamePrefix`, `Category`, `StructuredOutput`) for that class's annotated actions and
 exposes nothing by itself.
 
 | Property | Purpose |
 |---|---|
 | `Name` | Tool name. Default: camelCase method name, minus a trailing `Async` on `Task`/`ValueTask` returns (kept if that would collide with another tool). Inline lambdas default to `{verb}_{route}`, e.g. `get_ping_name`. An explicit name disables the API-version suffix. |
 | `Title` | Display title clients may show. Default: method name in title case, `Async` suffix dropped as for `Name` (empty for lambdas). |
-| `AllowDestructive` | Required acknowledgement for POST/PUT/PATCH/DELETE; otherwise `MCPGEN002`. |
+| `AllowDestructive` | Required acknowledgement for POST/PUT/PATCH/DELETE; otherwise `MCPGEN002`. A timed-out or retried call can still commit, so make slow writes idempotent and set `McpEndpointsOptions.Timeout` above their duration. |
 | `RequiredScope` | OAuth scope the caller must have, checked before the loopback call. |
 | `NamePrefix` | Class-level prefix applied to the names of its actions' tools. |
 | `Category` | 1.5.0+. Grouping for search and discovery. Class-level value is the default. |
 | `Keywords` | 1.5.0+. Synonyms an agent or user might use, e.g. `new[] { "purchase", "checkout" }`. |
 | `Priority` | 1.5.0+. Tie-break in `search_tools` ranking. Negative values demote. |
+| `StructuredOutput` | 1.7.0+. Default `true`: a typed result lists `outputSchema` and returns `structuredContent` (see below). Set `false` for endpoints whose answers vary in shape. Class-level value is the default. |
+
+### Output schema and structured content (1.7.0+)
+
+The tool lists the endpoint's success type `T` as its `outputSchema` and returns a 2xx JSON
+answer as `structuredContent` next to the text block, when `T` comes from:
+
+- the return type: `T`, `Task<T>`, `ValueTask<T>`, `ActionResult<T>`, minimal-API `Ok<T>`,
+  `Created<T>`, `Accepted<T>`, or `Results<...>` with exactly one typed 2xx result;
+- for `IActionResult` / `ActionResult` / `IResult`: `[ProducesResponseType(typeof(T), 2xx)]`,
+  `[ProducesResponseType<T>(2xx)]` or `[Produces(typeof(T))]` on the action or controller.
+
+`T` must be an object (your class, record or struct) or a collection; a collection is listed and
+returned as `{"result": [...]}`. No schema for strings, primitives, dates, `byte[]`, streams, file
+results, dictionaries, `object`, `JsonElement`, abstract or `[JsonConverter]`/`[JsonPolymorphic]`
+types, or when `[McpToolOutput]` shaping is set. Errors, binary, non-JSON and wrong-kind answers
+carry no `structuredContent`.
 
 ### Safety hints from HTTP verbs
 
@@ -43,10 +60,14 @@ DataAnnotations on parameters become JSON Schema constraints in the tool's input
 | `[StringLength(max, MinimumLength = n)]` | `maxLength`, `minLength` |
 | `[MinLength(n)]` / `[MaxLength(n)]` | `minLength` / `maxLength` |
 | `[RegularExpression(p)]` | `pattern` |
-| `[Required]` | `(required)` appended to the description |
+| `[Required]` | stays in `required`; `(required)` appended to the description |
 
-Limitation: parameter default values are not carried over, so every parameter is listed as
-required. Nullable parameters accept `null`, which the agent can pass to omit them.
+Optional parameters: a parameter with a default value, a nullable value or reference type, or a
+reference type in a `#nullable disable` context (not `[FromBody]`) keeps its default (or gets
+`= null`) on the tool, so it is not in `required` and the agent can omit it. Route parameters
+stay required unless the token is `{x?}` or `{x=default}`; `[Required]`/`[BindRequired]` always
+keep a parameter required. Null values and values equal to the default are left out of the
+query string.
 
 ## `[McpToolOutput]`
 
@@ -58,6 +79,9 @@ Malformed JSON passes through untouched.
 | `Fields` | Keep only these properties. Supports dot paths (`"customer.name"`) and array markers (`"lines[].sku"`). When the root is an array, applied to each element. |
 | `MaxItems` | When the response root is an array, keep the first N elements. Does not cap nested arrays. |
 | `MaxLength` | Truncate the final string to N characters. |
+
+Any shaping turns the tool's `outputSchema` / `structuredContent` off, since the shaped answer no
+longer matches the result type.
 
 ## `[McpToolBody]`
 
@@ -84,6 +108,15 @@ public async Task<IActionResult> ImportOrders()
 Ignored, with `MCPGEN006`, when the action already has a body parameter. If a parameter is
 already named `body`, the argument is named `requestBody`. Add `T` to the `JsonSerializerContext`
 when using source-generated `SerializerOptions`.
+
+## File uploads and `[FromForm]` (no attribute needed)
+
+`IFormFile` becomes a `McpFileArgument` argument (`fileName`, optional `contentType`,
+`contentBase64`); `IFormFileCollection`, `IFormFile[]`, `List<IFormFile>` an array of it. A
+`[FromForm]` model becomes an object generated from the model (files as `McpFileArgument`). The tool
+posts `multipart/form-data` with the names model binding reads (`[FromForm(Name)]`,
+`[BindProperty(Name)]`, `Parent.Child`). Files inside nested objects and collections of objects in a
+form model are not supported. Size cap: `McpEndpointsOptions.MaxUploadBytes` (10 MiB).
 
 ## Minimal APIs
 

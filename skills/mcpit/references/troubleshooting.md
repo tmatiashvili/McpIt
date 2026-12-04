@@ -50,6 +50,17 @@ JwtBearer claim mapping renamed `scp` (`MapInboundClaims = false`).
 `ForwardAuthorization` or `ForwardedHeaders` is set without `BaseAddress`. This is intentional;
 set `BaseAddress` to the app's trusted URL.
 
+## An upload tool fails
+
+- "not valid base64": the agent sent the file's text, a URL or a truncated string in
+  `contentBase64`. It must send the bytes base64-encoded (a `data:...;base64,` URL also works).
+- "larger than the N bytes": raise `McpEndpointsOptions.MaxUploadBytes` (default 10 MiB) if
+  larger files are expected; the endpoint's `[RequestSizeLimit]` / `FormOptions` limits apply too.
+- A minimal-API form handler answers 400 or throws about antiforgery: add `.DisableAntiforgery()`
+  to it; the loopback call carries no antiforgery token.
+- `NotSupportedException` about `McpFormBody`: a custom `IMcpEndpointInvoker` must send
+  `McpFormBody.ToMultipartContent(...)` for upload tools.
+
 ## Rate limits, IP rules or logs see every MCP caller as 127.0.0.1
 
 The tool's loopback call comes from the app itself. Set `ForwardClientAddress = true` (1.6.1+)
@@ -67,4 +78,11 @@ early in the pipeline. See [auth-and-security.md](auth-and-security.md).
 Not supported for apps with generated tools yet: generated tools call an invoker marked
 `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` (IL2026/IL3050), and MVC is not AOT-
 compatible. A `JsonSerializerContext` via `AddMcpEndpoints(o => o.SerializerOptions = ...)` keeps
-request-body serialization off the reflection path.
+request-body serialization off the reflection path. Start the options from
+`new JsonSerializerOptions(JsonSerializerDefaults.Web)` so bodies keep camelCase names.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Endpoint gets PascalCase body properties (McpIt 1.6.1 and earlier) | Bodies used bare STJ defaults | Upgrade (bodies use `JsonSerializerDefaults.Web` when `SerializerOptions` is unset) or set `SerializerOptions` from `JsonSerializerDefaults.Web` |
+| `NotSupportedException: JsonTypeInfo metadata ... TypeInfoResolver of type '<null>'` (1.6.1 and earlier) | `SerializerOptions` set without a `TypeInfoResolver` | Upgrade (falls back to reflection) or set `TypeInfoResolver` |
+| `AddMcpEndpoints` throws "reflection-based JSON serialization is disabled" | Native AOT app, `SerializerOptions` without a resolver | Set `TypeInfoResolver` to a `JsonSerializerContext` listing every body type |

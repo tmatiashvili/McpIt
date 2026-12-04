@@ -32,6 +32,12 @@ public sealed class McpToolAttribute : Attribute
     /// destructive-acknowledged if either the action or the containing class sets
     /// <c>AllowDestructive = true</c>.
     /// </para>
+    /// <para>
+    /// A loopback call that times out (<c>McpEndpointsOptions.Timeout</c>, 100 s by default) or is
+    /// cancelled does not stop the endpoint: the write can still commit after the agent was told the
+    /// call failed, and a retry by the agent or a resilience handler repeats it. Give slow write
+    /// endpoints a longer timeout and make them idempotent where possible.
+    /// </para>
     /// </summary>
     public bool AllowDestructive { get; set; }
 
@@ -79,4 +85,20 @@ public sealed class McpToolAttribute : Attribute
     /// query equally well. Defaults to <c>0</c>; negative values demote a tool.
     /// </summary>
     public int Priority { get; set; }
+
+    /// <summary>
+    /// Whether the tool lists an <c>outputSchema</c> built from the action's typed result and returns
+    /// a successful JSON answer as <c>structuredContent</c> next to the text block. Defaults to
+    /// <c>true</c>; it only has an effect when the result type is known: <c>T</c>,
+    /// <c>Task&lt;T&gt;</c>, <c>ActionResult&lt;T&gt;</c>, <c>Ok&lt;T&gt;</c> / <c>Results&lt;Ok&lt;T&gt;, ...&gt;</c>, or
+    /// <c>[ProducesResponseType(typeof(T), 2xx)]</c> on an <c>IActionResult</c> / <c>IResult</c> action,
+    /// where <c>T</c> is an object or a collection (a collection is listed as <c>{"result": [...]}</c>).
+    /// <c>[McpToolOutput]</c> shaping turns it off. Set <c>false</c> for endpoints whose answers vary
+    /// in shape.
+    /// <para>
+    /// On a controller <b>class</b> this acts as a default for its actions; an action that sets it
+    /// explicitly wins.
+    /// </para>
+    /// </summary>
+    public bool StructuredOutput { get; set; } = true;
 }

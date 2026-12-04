@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis;
 
 namespace McpIt.Generator;
 
-public static class ParameterClassifier
+public static partial class ParameterClassifier
 {
     // Fully-qualified format WITHOUT special-type keywords (so int -> global::System.Int32),
     // but keeping nullable reference type annotations (so string? stays string?).
@@ -21,9 +21,287 @@ public static class ParameterClassifier
     public static ParameterModel Classify(IParameterSymbol p, string route)
     {
         var typeName = p.Type.ToDisplayString(TypeFormat);
-        var source = DetermineSource(p, route);
         var constraints = ExtractConstraints(p);
-        return new ParameterModel(p.Name, typeName, source, Description: GetDescriptionAttribute(p), Constraints: constraints);
+        var description = GetDescriptionAttribute(p);
+
+        // File uploads and [FromForm] arguments are sent as multipart/form-data parts (#23).
+        if (TryClassifyForm(p, typeName, route, description, constraints) is { } form)
+            return form;
+
+        // Complex [FromQuery] / [AsParameters] arguments are flattened into query pairs (#15).
+        var asParameters = HasAttribute(p, AsParametersAttributeFqn);
+        var fromQuery = FindAttribute(p, FromQueryAttributeFqn);
+        if (asParameters || (fromQuery is not null && !HasAttribute(p, FromBodyAttributeFqn)))
+        {
+            var explicitName = fromQuery is null ? null : NamedString(fromQuery, "Name");
+            if (asParameters || (IsComplex(p.Type) && !IsSimpleCollection(p.Type)))
+            {
+                var (flatType, flatDefault) = Optionality(p, typeName, ParameterSource.Query, route);
+                // MVC creates a complex [FromQuery] object even when no key matches, so the
+                // argument is optional. [AsParameters] members bind on their own (minimal APIs
+                // require non-nullable ones), so it keeps its declared optionality.
+                if (!asParameters && flatDefault is null && !IsExplicitlyRequired(p))
+                    (flatType, flatDefault) = (MakeNullable(typeName), "null");
+                var rootOp = p.Type.IsReferenceType || IsNullableValueType(p.Type) || flatDefault == "null" ? "?." : ".";
+                var keyPrefix = asParameters || string.IsNullOrEmpty(explicitName) ? string.Empty : EscapeKey(explicitName!) + ".";
+                var members = new List<QueryMember>();
+                Flatten(p.Type, rootOp, keyPrefix, route, asParameters, depth: 0,
+                    new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), members);
+                return new ParameterModel(p.Name, flatType, ParameterSource.Query, description,
+                    constraints, flatDefault, Members: new Internal.EquatableArray<QueryMember>(members), IsFlattened: true);
+            }
+
+            var (qType, qDefault) = Optionality(p, typeName, ParameterSource.Query, route);
+            return new ParameterModel(p.Name, qType, ParameterSource.Query, description, constraints, qDefault,
+                WireName: string.IsNullOrEmpty(explicitName) ? null : EscapeKey(explicitName!));
+        }
+
+        var source = DetermineSource(p, route);
+        var (emittedType, defaultValue) = Optionality(p, typeName, source, route);
+        return new ParameterModel(p.Name, emittedType, source, Description: description,
+            Constraints: constraints, DefaultValue: defaultValue);
+    }
+
+    // ---------------------------------------------------------------------------
+    // Flattening of complex [FromQuery] / [AsParameters] arguments (issue #15), mirroring model
+    // binding: public settable properties (for [AsParameters] also constructor-bound ones), named
+    // by [FromQuery(Name)] / [FromRoute(Name)] / [BindProperty(Name)] / [ModelBinder(Name)];
+    // simple values and collections of simple values become pairs (collections repeat the key);
+    // nested classes recurse with a "Parent." key prefix for [FromQuery] (MVC only). [BindNever],
+    // [FromBody], [FromServices], [FromHeader] and [FromForm] members are skipped. For
+    // [AsParameters], members named in the route template fill the route instead.
+    // ---------------------------------------------------------------------------
+
+    private const string AsParametersAttributeFqn = "Microsoft.AspNetCore.Http.AsParametersAttribute";
+    private const string FromQueryAttributeFqn = "Microsoft.AspNetCore.Mvc.FromQueryAttribute";
+    private const string FromBodyAttributeFqn = "Microsoft.AspNetCore.Mvc.FromBodyAttribute";
+    private const string FromRouteAttributeFqn = "Microsoft.AspNetCore.Mvc.FromRouteAttribute";
+
+    private static readonly HashSet<string> NameAttributes = new()
+    {
+        FromQueryAttributeFqn, FromRouteAttributeFqn,
+        "Microsoft.AspNetCore.Mvc.BindPropertyAttribute", "Microsoft.AspNetCore.Mvc.ModelBinderAttribute",
+    };
+
+    private static readonly HashSet<string> SkippedMemberAttributes = new()
+    {
+        "Microsoft.AspNetCore.Mvc.ModelBinding.BindNeverAttribute", FromBodyAttributeFqn,
+        "Microsoft.AspNetCore.Mvc.FromServicesAttribute", "Microsoft.AspNetCore.Mvc.FromHeaderAttribute",
+        "Microsoft.AspNetCore.Mvc.FromFormAttribute", "Microsoft.AspNetCore.Http.FromKeyedServicesAttribute",
+        "Microsoft.Extensions.DependencyInjection.FromKeyedServicesAttribute",
+    };
+
+    private const int MaxFlattenDepth = 3;
+
+    private static void Flatten(ITypeSymbol type, string accessPrefix, string keyPrefix, string route,
+        bool asParameters, int depth, HashSet<ITypeSymbol> visiting, List<QueryMember> members)
+    {
+        type = UnwrapNullable(type);
+        if (!visiting.Add(type)) return;
+
+        foreach (var (prop, attributes) in BindableProperties(type, asParameters))
+        {
+            if (attributes.Any(a => SkippedMemberAttributes.Contains(a.AttributeClass?.ToDisplayString() ?? string.Empty)))
+                continue;
+
+            var name = attributes
+                .Where(a => NameAttributes.Contains(a.AttributeClass?.ToDisplayString() ?? string.Empty))
+                .Select(a => NamedString(a, "Name"))
+                .FirstOrDefault(n => !string.IsNullOrEmpty(n)) ?? prop.Name;
+            var access = accessPrefix + Identifier(prop.Name);
+
+            var routeBound = attributes.Any(a => a.AttributeClass?.ToDisplayString() == FromRouteAttributeFqn)
+                || RouteTokens.FindParameter(route, name) is not null;
+            if (asParameters && routeBound)
+            {
+                members.Add(new QueryMember(name, access, IsRoute: true));
+                continue;
+            }
+
+            if (IsSimpleScalar(prop.Type) || IsSimpleCollection(prop.Type))
+            {
+                members.Add(new QueryMember(keyPrefix + EscapeKey(name), access));
+                continue;
+            }
+
+            if (!asParameters && depth + 1 < MaxFlattenDepth &&
+                prop.Type.IsReferenceType && prop.Type.TypeKind == TypeKind.Class)
+                Flatten(prop.Type, access + "?.", keyPrefix + EscapeKey(name) + ".", route,
+                    asParameters, depth + 1, visiting, members);
+        }
+
+        visiting.Remove(type);
+    }
+
+    // Public instance properties model binding can set, base class members first. For
+    // [AsParameters] a get-only property bound through a constructor parameter counts too, and
+    // that parameter's attributes apply (record positional parameters carry them).
+    private static IEnumerable<(IPropertySymbol Property, AttributeData[] Attributes)> BindableProperties(
+        ITypeSymbol type, bool asParameters)
+    {
+        var chain = new List<ITypeSymbol>();
+        for (var t = type; t is not null && t.SpecialType != SpecialType.System_Object && t.SpecialType != SpecialType.System_ValueType; t = t.BaseType)
+            chain.Insert(0, t);
+
+        var ctorParams = asParameters && type is INamedTypeSymbol named
+            ? named.InstanceConstructors
+                .Where(c => c.DeclaredAccessibility == Accessibility.Public)
+                .OrderByDescending(c => c.Parameters.Length)
+                .FirstOrDefault()?.Parameters ?? ImmutableArrayEmpty
+            : ImmutableArrayEmpty;
+
+        var seen = new HashSet<string>(System.StringComparer.Ordinal);
+        foreach (var t in chain)
+        foreach (var prop in t.GetMembers().OfType<IPropertySymbol>())
+        {
+            if (prop.IsStatic || prop.IsIndexer || prop.DeclaredAccessibility != Accessibility.Public) continue;
+            if (prop.GetMethod is not { DeclaredAccessibility: Accessibility.Public }) continue;
+
+            var ctorParam = ctorParams.FirstOrDefault(cp =>
+                string.Equals(cp.Name, prop.Name, System.StringComparison.OrdinalIgnoreCase));
+            var settable = prop.SetMethod is { DeclaredAccessibility: Accessibility.Public };
+            if (!settable && ctorParam is null) continue;
+            if (!seen.Add(prop.Name)) continue;
+
+            var attributes = prop.GetAttributes().AsEnumerable();
+            if (ctorParam is not null) attributes = attributes.Concat(ctorParam.GetAttributes());
+            yield return (prop, attributes.ToArray());
+        }
+    }
+
+    private static readonly System.Collections.Immutable.ImmutableArray<IParameterSymbol> ImmutableArrayEmpty =
+        System.Collections.Immutable.ImmutableArray<IParameterSymbol>.Empty;
+
+    private static ITypeSymbol UnwrapNullable(ITypeSymbol type) =>
+        IsNullableValueType(type) ? ((INamedTypeSymbol)type).TypeArguments[0] : type;
+
+    // A value model binding reads from one string: C# special types, enums and the framework
+    // structs in SimpleFrameworkTypes, optionally nullable.
+    private static bool IsSimpleScalar(ITypeSymbol type)
+    {
+        type = UnwrapNullable(type);
+        return (type.SpecialType != SpecialType.None && type.SpecialType != SpecialType.System_Object)
+            || type.TypeKind == TypeKind.Enum
+            || IsSimpleFramework(type);
+    }
+
+    // T[], List<T>, IEnumerable<T>, ... of a simple T (not string): sent as repeated keys.
+    private static bool IsSimpleCollection(ITypeSymbol type)
+    {
+        if (type.SpecialType == SpecialType.System_String) return false;
+        if (type is IArrayTypeSymbol array) return IsSimpleScalar(array.ElementType);
+        if (type is not INamedTypeSymbol named) return false;
+        var enumerable = named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+            ? named
+            : named.AllInterfaces.FirstOrDefault(i =>
+                i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T);
+        return enumerable is not null && IsSimpleScalar(enumerable.TypeArguments[0]);
+    }
+
+    private static string Identifier(string name) =>
+        Microsoft.CodeAnalysis.CSharp.SyntaxFacts.GetKeywordKind(name) != Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
+            ? "@" + name
+            : name;
+
+    private static string EscapeKey(string key) => System.Uri.EscapeDataString(key);
+
+    private static AttributeData? FindAttribute(IParameterSymbol p, string fqn) =>
+        p.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == fqn);
+
+    private static string? NamedString(AttributeData attr, string name) =>
+        attr.NamedArguments.FirstOrDefault(kv => kv.Key == name).Value.Value as string;
+
+    private static bool IsExplicitlyRequired(IParameterSymbol p) =>
+        HasAttribute(p, RequiredAttributeFqn) || HasAttribute(p, BindRequiredAttributeFqn);
+
+    // ---------------------------------------------------------------------------
+    // Optional parameters (issue #16). A parameter is optional when MVC would not require it:
+    // it has a default value, is a nullable value type, is an annotated nullable reference type,
+    // or is a reference type in a nullable-oblivious context (not for [FromBody], which MVC still
+    // requires there). Route parameters are optional only for {x?} / {x=default} tokens.
+    // [Required] and [BindRequired] always keep a parameter required. An optional parameter gets
+    // a default value in the generated signature, so the MCP SDK leaves it out of "required" and
+    // accepts a call without it; a reference/value type defaulting to null becomes nullable.
+    // ---------------------------------------------------------------------------
+
+    private const string RequiredAttributeFqn = "System.ComponentModel.DataAnnotations.RequiredAttribute";
+    private const string BindRequiredAttributeFqn = "Microsoft.AspNetCore.Mvc.ModelBinding.BindRequiredAttribute";
+
+    private static (string TypeName, string? DefaultValue) Optionality(
+        IParameterSymbol p, string typeName, ParameterSource source, string route)
+    {
+        if (HasAttribute(p, RequiredAttributeFqn) || HasAttribute(p, BindRequiredAttributeFqn))
+            return (typeName, null);
+
+        if (source == ParameterSource.Route)
+        {
+            var token = RouteTokens.FindParameter(route, p.Name);
+            if (token is not { CanBeOmitted: true }) return (typeName, null);
+            if (p.HasExplicitDefaultValue) return (typeName, FormatDefault(p));
+            return (MakeNullable(typeName), "null");
+        }
+
+        if (p.HasExplicitDefaultValue)
+        {
+            var value = FormatDefault(p);
+            // `string s = null` in an oblivious context: emit `string? s = null` (no CS8625).
+            return (value == "null" ? MakeNullable(typeName) : typeName, value);
+        }
+
+        if (IsNullableValueType(p.Type)) return (typeName, "null");
+
+        if (p.Type.IsReferenceType)
+        {
+            if (p.NullableAnnotation == NullableAnnotation.Annotated) return (MakeNullable(typeName), "null");
+            if (p.NullableAnnotation == NullableAnnotation.None && source != ParameterSource.Body)
+                return (MakeNullable(typeName), "null");
+        }
+
+        return (typeName, null);
+    }
+
+    private static bool HasAttribute(IParameterSymbol p, string fqn) =>
+        p.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == fqn);
+
+    private static bool IsNullableValueType(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsGenericType: true } g &&
+        g.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T;
+
+    private static string MakeNullable(string typeName) =>
+        typeName.EndsWith("?", System.StringComparison.Ordinal) ? typeName : typeName + "?";
+
+    // The parameter's compile-time default as a C# expression valid for the generated parameter.
+    private static string FormatDefault(IParameterSymbol p)
+    {
+        var value = p.ExplicitDefaultValue;
+        var type = p.Type;
+        if (value is null)
+            return type.IsReferenceType || IsNullableValueType(type) ? "null" : "default";
+
+        var underlying = IsNullableValueType(type) ? ((INamedTypeSymbol)type).TypeArguments[0] : type;
+        if (underlying.TypeKind == TypeKind.Enum)
+            return "(" + FormatType(underlying) + ")(" +
+                System.Convert.ToString(value, CultureInfo.InvariantCulture) + ")";
+
+        return value switch
+        {
+            string s => Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(s, quote: true),
+            char c => Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(c, quote: true),
+            bool b => b ? "true" : "false",
+            float f => float.IsNaN(f) ? "float.NaN"
+                : float.IsPositiveInfinity(f) ? "float.PositiveInfinity"
+                : float.IsNegativeInfinity(f) ? "float.NegativeInfinity"
+                : f.ToString("R", CultureInfo.InvariantCulture) + "F",
+            double d => double.IsNaN(d) ? "double.NaN"
+                : double.IsPositiveInfinity(d) ? "double.PositiveInfinity"
+                : double.IsNegativeInfinity(d) ? "double.NegativeInfinity"
+                : d.ToString("R", CultureInfo.InvariantCulture) + "D",
+            decimal m => m.ToString(CultureInfo.InvariantCulture) + "M",
+            long l => l.ToString(CultureInfo.InvariantCulture) + "L",
+            ulong ul => ul.ToString(CultureInfo.InvariantCulture) + "UL",
+            uint ui => ui.ToString(CultureInfo.InvariantCulture) + "U",
+            _ => System.Convert.ToString(value, CultureInfo.InvariantCulture) ?? "default",
+        };
     }
 
     // [Description("...")] on the action/handler parameter. An XML <param> description, applied
@@ -43,7 +321,9 @@ public static class ParameterClassifier
 
     private static ParameterSource DetermineSource(IParameterSymbol p, string route)
     {
-        if (route.Contains("{" + p.Name + "}"))
+        // Matches every token form ({id:int}, {id?}, {id=5}, {**id}) case-insensitively, on the
+        // combined controller + action template (issue #13).
+        if (RouteTokens.FindParameter(route, p.Name) is not null)
             return ParameterSource.Route;
 
         var hasFromBody = p.GetAttributes().Any(a =>
@@ -66,7 +346,7 @@ public static class ParameterClassifier
     // [regex:PATTERN] is always LAST because patterns can themselves contain '|'.
     // ---------------------------------------------------------------------------
 
-    private static string? ExtractConstraints(IParameterSymbol p)
+    private static string? ExtractConstraints(ISymbol p)
     {
         var reqEntries = new List<string>();
         var rangeEntries = new List<string>();
@@ -174,6 +454,20 @@ public static class ParameterClassifier
         if (type is INamedTypeSymbol { IsGenericType: true } g &&
             g.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T)
             return false; // Nullable<primitive>
+        if (IsSimpleFramework(type)) return false;
         return type.TypeKind is TypeKind.Class or TypeKind.Struct;
     }
+
+    // Types MVC binds from a single string (they have a string TypeConverter) although they are
+    // not C# special types: a Guid or DateTimeOffset argument is a route or query value, never a
+    // JSON body (issue #13).
+    private static readonly HashSet<string> SimpleFrameworkTypes = new()
+    {
+        "System.Guid", "System.DateTimeOffset", "System.TimeSpan", "System.DateOnly", "System.TimeOnly",
+        "System.Uri", "System.Version", "System.Half", "System.Int128", "System.UInt128",
+        "System.Numerics.BigInteger",
+    };
+
+    private static bool IsSimpleFramework(ITypeSymbol type) =>
+        SimpleFrameworkTypes.Contains(type.ToDisplayString());
 }

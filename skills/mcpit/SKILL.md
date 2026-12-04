@@ -76,6 +76,10 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
      agent should be able to do that. Consider `RequiredScope` for these.
    - If an action reads `Request.Body` itself (no `[FromBody]` parameter), add
      `[McpToolBody(typeof(TheBodyType))]`, or the tool gets an empty input schema and sends no body.
+   - File uploads (`IFormFile`, `IFormFileCollection`, `[FromForm]` models) work without extra
+     attributes: the agent sends `{ fileName, contentType, contentBase64 }` and the tool posts
+     `multipart/form-data`. Raise `MaxUploadBytes` (default 10 MiB) only if the user needs larger
+     files; minimal-API form handlers need `.DisableAntiforgery()`.
 
    Full attribute reference: [references/attributes.md](references/attributes.md).
 
@@ -86,6 +90,11 @@ It is a library, not a hosted server: the user's own app becomes the MCP server.
    [McpToolOutput(Fields = new[] { "id", "status", "customer.name", "lines[].sku" },
                   MaxItems = 20, MaxLength = 4000)]
    ```
+
+   Typed results (`Task<Order>`, `ActionResult<Order>`, `[ProducesResponseType(typeof(Order), 200)]`)
+   give the tool an `outputSchema` and return the JSON as `structuredContent` too (1.7.0+).
+   Shaping turns that off; so does `[McpTool(StructuredOutput = false)]`, for endpoints whose
+   answers vary in shape.
 
 7. **Handle auth.** If the endpoints require authentication, the loopback call arrives
    unauthenticated by default and gets 401. See
@@ -120,6 +129,10 @@ When an API exposes more than a dozen or so tools, help the agent find the right
 - Tag tools with `Category`, `Keywords` (synonyms users might say) and `Priority`.
 - Register the offline `search_tools` meta-tool:
   `.WithToolsFromAssembly().WithToolSearch(McpIt.Generated.McpItToolCatalog.Tools)`.
+- For large APIs (roughly 50+ tools), stop `tools/list` from returning every tool:
+  `.WithToolSearch(McpItToolCatalog.Tools, o => { o.Mode = ToolSearchMode.SearchOnly; o.AlwaysListed.Add("getProfile"); o.EnableCallTool = true; })`.
+  `tools/list` then shows only `search_tools`, `call_tool`, pinned and non-catalog tools; search
+  results carry each tool's `inputSchema`, and every tool stays callable by name (1.7.0+).
 - Serve discovery documents (`/llms.txt`, MCP Server Card, `/.well-known/ai-catalog.json`) with
   `app.MapMcpDiscovery(McpItToolCatalog.Tools, o => { o.ServerName = "com.example/orders"; ... })`.
 

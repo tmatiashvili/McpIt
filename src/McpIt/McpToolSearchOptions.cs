@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace McpIt;
 
 /// <summary>
@@ -27,4 +29,58 @@ public sealed class McpToolSearchOptions
     /// which tells the model to call this tool first whenever it is unsure which tool fits.
     /// </summary>
     public string? Description { get; set; }
+
+    /// <summary>
+    /// Whether <c>tools/list</c> keeps every tool (<see cref="ToolSearchMode.ListAll"/>, the
+    /// default) or lists only the meta-tools and pinned tools
+    /// (<see cref="ToolSearchMode.SearchOnly"/>). In search-only mode each search result also
+    /// carries the tool's full <c>inputSchema</c>, so the agent can call it without seeing it in
+    /// <c>tools/list</c>.
+    /// </summary>
+    public ToolSearchMode Mode { get; set; } = ToolSearchMode.ListAll;
+
+    /// <summary>
+    /// Names of catalog tools that <c>tools/list</c> keeps in
+    /// <see cref="ToolSearchMode.SearchOnly"/> mode, for the few tools an agent needs on every
+    /// task. Each name must be a tool in the catalog passed to
+    /// <see cref="McpToolSearchExtensions.WithToolSearch"/>. Ignored in
+    /// <see cref="ToolSearchMode.ListAll"/> mode. Tools that are not in the catalog (registered
+    /// by hand, for example) are always listed and need no entry here.
+    /// </summary>
+    public ICollection<string> AlwaysListed { get; } = new List<string>();
+
+    /// <summary>
+    /// Adds a <c>call_tool(name, arguments)</c> meta-tool, for MCP clients that only call tools
+    /// they saw in <c>tools/list</c>. The call is dispatched to the named tool inside the MCP
+    /// server's own <c>tools/call</c> pipeline, so request filters, scope gates and tracing apply
+    /// exactly as for a direct call. Defaults to false.
+    /// </summary>
+    public bool EnableCallTool { get; set; }
+
+    /// <summary>
+    /// Name of the <c>call_tool</c> meta-tool when <see cref="EnableCallTool"/> is true.
+    /// Defaults to <c>call_tool</c>. Must not collide with <see cref="ToolName"/> or a catalog
+    /// tool.
+    /// </summary>
+    public string CallToolName { get; set; } = "call_tool";
+}
+
+/// <summary>How <c>tools/list</c> behaves once <c>search_tools</c> is registered.</summary>
+public enum ToolSearchMode
+{
+    /// <summary>
+    /// <c>tools/list</c> returns every tool plus <c>search_tools</c>. The default, and the
+    /// behavior before this option existed.
+    /// </summary>
+    ListAll = 0,
+
+    /// <summary>
+    /// <c>tools/list</c> returns <c>search_tools</c>, <c>call_tool</c> (when enabled), the
+    /// catalog tools named in <see cref="McpToolSearchOptions.AlwaysListed"/> and any tool that
+    /// is not in the catalog. The other catalog tools are found through <c>search_tools</c>,
+    /// whose results then include each tool's <c>inputSchema</c>; <c>tools/call</c> still
+    /// accepts every tool by name. For large APIs, where the full list costs tens of thousands
+    /// of tokens before the first call.
+    /// </summary>
+    SearchOnly = 1,
 }

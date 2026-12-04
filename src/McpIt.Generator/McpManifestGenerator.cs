@@ -26,7 +26,8 @@ namespace McpIt.Generator;
 ///   2. HTTP verb: read from [HttpGet]/[HttpPost]/[HttpPut]/[HttpPatch]/[HttpDelete] on the
 ///      method; empty string when no verb attribute is found.
 ///   3. Route: combined class-level [Route] + method-level verb route arg, following the same
-///      CombineRoutes logic as ModelBuilder (slash-trim and join with "/").
+///      RouteTokens.CombineControllerRoute logic as ModelBuilder (slash-trim and join with "/";
+///      an action template starting with "~/" or "/" replaces the class prefix).
 ///
 /// Remaining limitations:
 ///   Minimal-API handler methods: verb and route are determined by the surrounding MapGet(...)
@@ -138,7 +139,7 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         // -----------------------------------------------------------------------
         var (httpVerb, methodRoute) = GetVerbAndRoute(method);
         var classRoute = RouteTokens.GetClassRoute(method.ContainingType);
-        var route = RouteTokens.Expand(CombineRoutes(classRoute, methodRoute), method);
+        var route = RouteTokens.Expand(RouteTokens.CombineControllerRoute(classRoute, methodRoute), method);
 
         // Collect parameter surface, mirroring ModelBuilder's CancellationToken filter.
         var paramEntries = new List<ManifestParamEntry>();
@@ -146,8 +147,9 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         foreach (var p in method.Parameters)
         {
             if (IsCancellationToken(p.Type)) continue;
-            paramEntries.Add(new ManifestParamEntry(p.Name, p.Type.ToDisplayString()));
-            if (ParameterClassifier.Classify(p, route).Source == ParameterSource.Body)
+            var classified = ParameterClassifier.Classify(p, route);
+            paramEntries.Add(new ManifestParamEntry(p.Name, ManifestType(p, classified)));
+            if (classified.Source is ParameterSource.Body or ParameterSource.Form)
                 hasBodyParameter = true;
         }
 
@@ -167,6 +169,19 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
             Route: route,
             Parameters: new EquatableArray<ManifestParamEntry>(paramEntries),
             UnstrippedToolName: unstrippedToolName);
+    }
+
+    // The type fingerprinted for a parameter. File arguments (#23) are McpFileArgument /
+    // McpFileArgument[] in the tool's schema, and a [FromForm] model is a generated mirror of the
+    // model, so both differ from the declared type; other parameters keep the declared type name
+    // (unchanged hashes for existing tools).
+    private static string ManifestType(IParameterSymbol p, ParameterModel classified)
+    {
+        if (ParameterClassifier.FileKind(p.Type) is { } kind)
+            return ParameterClassifier.FileArgumentTypeFor(kind).Replace("global::", string.Empty);
+        if (classified.FormModelClass is not null)
+            return "form:" + p.Type.ToDisplayString();
+        return p.Type.ToDisplayString();
     }
 
     // ---------------------------------------------------------------------------
@@ -193,16 +208,6 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         return (string.Empty, string.Empty);
     }
 
-    // Mirrors ModelBuilder.CombineRoutes exactly (that method is internal to ModelBuilder;
-    // duplicated here and should be unified in a future refactor).
-    private static string CombineRoutes(string prefix, string suffix)
-    {
-        prefix = prefix.Trim('/');
-        suffix = suffix.Trim('/');
-        if (prefix.Length == 0) return suffix;
-        if (suffix.Length == 0) return prefix;
-        return $"{prefix}/{suffix}";
-    }
 
     // ---------------------------------------------------------------------------
     // API-version helpers (mirror ModelBuilder's private methods; duplicated here
@@ -315,7 +320,7 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         try
         {
             var summary = XDocument.Parse(xml).Descendants("summary").FirstOrDefault();
-            var text = summary?.Value.Trim();
+            var text = DocText.Render(summary);
             return string.IsNullOrWhiteSpace(text) ? null : text;
         }
         catch { return null; }

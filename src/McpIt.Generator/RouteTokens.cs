@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -35,6 +36,130 @@ internal static class RouteTokens
                     : string.Empty;
         }
         return string.Empty;
+    }
+
+    /// <summary>
+    /// Joins a controller's <c>[Route]</c> template and an action template the way MVC does: an
+    /// action template starting with <c>~/</c> or <c>/</c> is absolute and replaces the controller
+    /// prefix (issue #14); otherwise the two are joined with one <c>/</c>.
+    /// </summary>
+    public static string CombineControllerRoute(string classRoute, string actionRoute)
+    {
+        if (IsRooted(actionRoute)) return StripRoot(actionRoute).Trim('/');
+        return Join(StripRoot(classRoute), actionRoute);
+    }
+
+    private static bool IsRooted(string template) =>
+        template.StartsWith("~/", StringComparison.Ordinal) || template.StartsWith("/", StringComparison.Ordinal);
+
+    private static string StripRoot(string template) =>
+        template.StartsWith("~/", StringComparison.Ordinal) ? template.Substring(1) : template;
+
+    private static string Join(string prefix, string suffix)
+    {
+        prefix = prefix.Trim('/');
+        suffix = suffix.Trim('/');
+        if (prefix.Length == 0) return suffix;
+        if (suffix.Length == 0) return prefix;
+        return prefix + "/" + suffix;
+    }
+
+    /// <summary>
+    /// The route parameters of a template, in order. Handles every ASP.NET Core parameter form:
+    /// constraints (<c>{id:int:min(1)}</c>), optional (<c>{x?}</c>), default (<c>{x=5}</c>) and
+    /// catch-all (<c>{*rest}</c> / <c>{**rest}</c>); <c>{{</c> and <c>}}</c> are literal braces.
+    /// </summary>
+    internal static IReadOnlyList<RouteParameterToken> ParseParameters(string template)
+    {
+        var result = new List<RouteParameterToken>();
+        if (string.IsNullOrEmpty(template)) return result;
+
+        var i = 0;
+        while (i < template.Length)
+        {
+            var c = template[i];
+            if ((c == '{' || c == '}') && i + 1 < template.Length && template[i + 1] == c)
+            {
+                i += 2; // escaped literal brace
+                continue;
+            }
+            if (c != '{')
+            {
+                i++;
+                continue;
+            }
+
+            var j = i + 1;
+            while (j < template.Length)
+            {
+                if ((template[j] == '{' || template[j] == '}') && j + 1 < template.Length && template[j + 1] == template[j])
+                {
+                    j += 2;
+                    continue;
+                }
+                if (template[j] == '}') break;
+                j++;
+            }
+            if (j >= template.Length) break; // unterminated: not a parameter
+
+            var token = ParseToken(template.Substring(i + 1, j - i - 1), i, j - i + 1);
+            if (token is not null) result.Add(token.Value);
+            i = j + 1;
+        }
+        return result;
+    }
+
+    /// <summary>The route parameter named <paramref name="name"/> (case-insensitive, as MVC matches), if any.</summary>
+    internal static RouteParameterToken? FindParameter(string template, string name)
+    {
+        foreach (var token in ParseParameters(template))
+            if (string.Equals(token.Name, name, StringComparison.OrdinalIgnoreCase))
+                return token;
+        return null;
+    }
+
+    /// <summary>Turns a literal template segment into the text MVC matches: <c>{{</c>/<c>}}</c> become single braces.</summary>
+    public static string UnescapeLiteral(string text) => text.Replace("{{", "{").Replace("}}", "}");
+
+    private static RouteParameterToken? ParseToken(string content, int start, int length)
+    {
+        var isCatchAll = false;
+        var k = 0;
+        while (k < content.Length && content[k] == '*')
+        {
+            isCatchAll = true;
+            k++;
+        }
+
+        var nameStart = k;
+        while (k < content.Length && content[k] != ':' && content[k] != '=' && content[k] != '?')
+            k++;
+        var name = content.Substring(nameStart, k - nameStart).Trim();
+        if (name.Length == 0) return null;
+
+        // Constraints may hold '=' or '?' inside parentheses (regex(...)); the default value
+        // starts at the first '=' outside them.
+        string? defaultValue = null;
+        var depth = 0;
+        for (var m = k; m < content.Length; m++)
+        {
+            var ch = content[m];
+            if (ch == '(') depth++;
+            else if (ch == ')' && depth > 0) depth--;
+            else if (ch == '=' && depth == 0)
+            {
+                defaultValue = content.Substring(m + 1);
+                break;
+            }
+        }
+
+        // A '?' inside a regex(...) constraint is always followed by ')', so a trailing '?' is the
+        // optional marker.
+        var isOptional = content.EndsWith("?", StringComparison.Ordinal);
+        if (defaultValue is not null && defaultValue.EndsWith("?", StringComparison.Ordinal))
+            defaultValue = defaultValue.Substring(0, defaultValue.Length - 1);
+
+        return new RouteParameterToken(name, start, length, isOptional, defaultValue, isCatchAll);
     }
 
     /// <summary>
@@ -147,4 +272,17 @@ internal static class RouteTokens
         }
         return null;
     }
+}
+
+/// <summary>One <c>{...}</c> route parameter in a template (see <see cref="RouteTokens.ParseParameters"/>).</summary>
+internal readonly record struct RouteParameterToken(
+    string Name,
+    int Start,
+    int Length,
+    bool IsOptional,
+    string? DefaultValue,
+    bool IsCatchAll)
+{
+    /// <summary>MVC does not require a value for an optional or defaulted route parameter.</summary>
+    public bool CanBeOmitted => IsOptional || DefaultValue is not null;
 }

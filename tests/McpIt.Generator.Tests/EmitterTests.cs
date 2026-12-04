@@ -36,7 +36,8 @@ public class EmitterTests
         Assert.Contains("\"GET\"", src);
         Assert.Contains("\"POST\"", src);
         Assert.Contains("orders/", src);
-        Assert.Contains("global::System.Threading.Tasks.Task<string>", src);
+        Assert.Contains("global::System.Threading.Tasks.Task<global::ModelContextProtocol.Protocol.CallToolResult>", src);
+        Assert.Contains("invoker.InvokeToolAsync(", src);
         // Body tool no longer serializes inline; body is passed as object+type to the invoker.
         Assert.DoesNotContain("global::System.Text.Json.JsonSerializer.Serialize", src);
         Assert.Contains("typeof(global::Demo.CreateOrderRequest)", src);

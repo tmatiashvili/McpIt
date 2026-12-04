@@ -2,7 +2,8 @@ using McpIt.Generator.Internal;
 
 namespace McpIt.Generator;
 
-public enum ParameterSource { Route, Query, Body }
+// Form: sent as a multipart/form-data part (IFormFile, IFormFileCollection, [FromForm]; #23).
+public enum ParameterSource { Route, Query, Body, Form }
 
 public sealed record ParameterModel(
     string Name,
@@ -14,7 +15,52 @@ public sealed record ParameterModel(
     // (req | range:MIN:MAX | strlen:MIN:MAX | minlen:N | maxlen:N | regex:PATTERN)
     // where regex is always last (patterns can contain '|').
     // Null when no supported DataAnnotation attributes are present.
-    string? Constraints = null);
+    string? Constraints = null,
+    // C# expression for the generated parameter's default value (e.g. "null", "1", "\"\"");
+    // non-null when MVC treats the parameter as optional (issue #16), so the MCP SDK leaves it
+    // out of "required" and accepts a call without it. Null for a required parameter.
+    string? DefaultValue = null,
+    // Query-string key when it differs from Name ([FromQuery(Name = "...")]), already URL-escaped.
+    string? WireName = null,
+    // Non-empty for a complex [FromQuery] or [AsParameters] argument: the members sent as
+    // query-string pairs (or route values) instead of a JSON body (issue #15).
+    EquatableArray<QueryMember> Members = default,
+    // True for a flattened argument, even one with no bindable members (it then sends nothing).
+    bool IsFlattened = false,
+    // Form arguments (#23): the multipart parts this argument sends (form fields and files).
+    EquatableArray<FormPart> FormParts = default,
+    // Set for a [FromForm] model: the name of the generated argument class that mirrors the model
+    // (files as McpFileArgument), and that class's properties. TypeFullyQualified names it.
+    string? FormModelClass = null,
+    EquatableArray<FormModelProperty> FormModelProperties = default)
+{
+    public bool IsOptional => DefaultValue is not null;
+}
+
+/// <summary>
+/// One member of a flattened [FromQuery] / [AsParameters] argument. <paramref name="Key"/> is the
+/// URL-escaped query key (or route token name when <paramref name="IsRoute"/>);
+/// <paramref name="Access"/> is the C# member-access chain appended to the argument name
+/// (e.g. "?.Address?.City").
+/// </summary>
+public sealed record QueryMember(string Key, string Access, bool IsRoute = false);
+
+public enum FormPartKind { Field, File, Files }
+
+/// <summary>
+/// One multipart part of a form argument (#23). <paramref name="Key"/> is the part name model
+/// binding reads (not escaped); <paramref name="Access"/> is the C# member-access chain appended to
+/// the argument name ("" for the argument itself, "?.Address?.City" for a model member).
+/// </summary>
+public sealed record FormPart(FormPartKind Kind, string Key, string Access);
+
+/// <summary>
+/// A property of the generated class that mirrors a [FromForm] model in the tool's input schema:
+/// the model's ordinary members keep their type (made nullable unless required), file members
+/// become McpFileArgument / McpFileArgument[].
+/// </summary>
+public sealed record FormModelProperty(
+    string Name, string TypeFullyQualified, string? Description, string? Constraints, bool Required);
 
 public sealed record EndpointModel(
     string Namespace,
@@ -48,7 +94,11 @@ public sealed record EndpointModel(
     string? UnstrippedTitle = null,
     // Name of the existing request-body parameter when [McpToolBody] was ignored because the
     // action already has one; drives the MCPGEN006 warning. Null otherwise.
-    string? ToolBodyConflict = null)
+    string? ToolBodyConflict = null,
+    // The endpoint's success type, listed as the tool's outputSchema with the JSON answer returned
+    // as structuredContent (issue #22). Null when the type is unknown or not an object/collection,
+    // when [McpToolOutput] shaping is on, or with [McpTool(StructuredOutput = false)].
+    OutputSchemaInfo? OutputSchema = null)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 
@@ -68,7 +118,7 @@ public sealed record EndpointModel(
         get
         {
             foreach (var p in Parameters)
-                if (p.Source == ParameterSource.Body) return true;
+                if (p.Source is ParameterSource.Body or ParameterSource.Form) return true;
             return false;
         }
     }

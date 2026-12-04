@@ -41,7 +41,7 @@ McpIt is a .NET library (a Roslyn source generator plus a small runtime) that tu
 dotnet add package McpIt
 ```
 
-`McpIt` brings in the official MCP SDK transitively, so you do not need to add `ModelContextProtocol.AspNetCore` yourself. The `[McpTool]` and `[McpToolOutput]` attributes ship in the small `McpIt.Abstractions` package, which also comes in transitively.
+`McpIt` brings in the official MCP SDK transitively, so you do not need to add `ModelContextProtocol.AspNetCore` yourself. The `[McpTool]`, `[McpToolOutput]` and `[McpToolBody]` attributes ship in the small `McpIt.Abstractions` package, which also comes in transitively.
 
 ## 30-second example
 
@@ -126,7 +126,7 @@ To an MCP client, a `tools/list` call now returns the tool:
 }
 ```
 
-When the agent calls `getOrder`, the generated tool sends a loopback HTTP request to your own app (through a typed `HttpClient` registered by `AddMcpEndpoints`). Your real `GetOrder` action handles it, so routing, model binding, filters, validation, middleware and business logic all run exactly as they do for any other HTTP caller. The response body is returned to the agent, optionally shaped first with `[McpToolOutput]`.
+When the agent calls `getOrder`, the generated tool sends a loopback HTTP request to your own app (through a typed `HttpClient` registered by `AddMcpEndpoints`). Your real `GetOrder` action handles it, so routing, model binding, filters, validation, middleware and business logic all run exactly as they do for any other HTTP caller. The response is returned to the agent: text and JSON as text (optionally shaped first with `[McpToolOutput]`), images, audio and files as MCP image, audio and resource content, and a non-2xx answer as a tool error with its status and body (see [Errors, binary answers and timeouts](#errors-binary-answers-and-timeouts)).
 
 Tool discovery is done by the source generator, not by scanning your controllers with reflection at runtime. For what this means for trimming and Native AOT, see [Native AOT](#native-aot).
 
@@ -163,7 +163,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 ## Features
 
 - **Controllers and minimal APIs.** Mark a controller action or a minimal-API handler method with `[McpTool]` to opt it in. For minimal APIs, put `[McpTool]` on a named handler method or directly on an inline lambda and register it with `MapGet`/`MapPost`/etc.; `MapGroup` prefix chaining is supported. Exposure is opt-in: only annotated endpoints become tools. See [Minimal-API support](#minimal-api-support).
-- **Tool names.** `[McpTool]` derives a camelCase name from the method, or set `Name` explicitly. Placed on a controller class, `[McpTool]` sets defaults (such as `NamePrefix`) for that class's annotated actions without exposing anything on its own.
+- **Tool names.** `[McpTool]` derives a camelCase name from the method, or set `Name` explicitly. Like MVC's `SuppressAsyncSuffixInActionNames`, a trailing `Async` is dropped from the derived name and title when the method returns `Task`/`ValueTask` (`GetCountriesAsync` becomes `getCountries`, "Get Countries"), unless that would collide with another tool's name. Placed on a controller class, `[McpTool]` sets defaults (such as `NamePrefix`) for that class's annotated actions without exposing anything on its own.
 - **Output shaping with `[McpToolOutput]`.** Keep responses lean. `Fields` projects the response to the JSON properties you list: top-level names, dot paths (`"customer.name"` drills into a nested object), and array markers (`"lines[].sku"` projects each array element down to that sub-property). `MaxItems` keeps the first N elements when the response root is a JSON array. `MaxLength` truncates the final result. Shaping order: project, cap, truncate. Malformed JSON passes through untouched.
 
   ```csharp
@@ -173,14 +173,17 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
   public ActionResult<OrderDetail> GetOrderLines(int id) { ... }
   ```
 
+- **Output schema and structured content.** An action with a typed result (`Task<Order>`, `ActionResult<Order>`, `Ok<Order>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult`) lists `Order` as the tool's `outputSchema`, and its JSON answer comes back as `structuredContent` as well as text. Opt out with `[McpTool(StructuredOutput = false)]`. See [Output schema and structured content](#output-schema-and-structured-content).
+- **Declared request body with `[McpToolBody]`.** An action that reads `Request.Body` itself (no `[FromBody]` parameter) declares its body type so the tool still gets a typed `body` argument and sends it as JSON. See [Actions that read the request body themselves](#actions-that-read-the-request-body-themselves).
+- **File uploads.** Actions taking `IFormFile`, `IFormFileCollection` or a `[FromForm]` model get file arguments (`fileName`, `contentType`, `contentBase64`), and the tool posts `multipart/form-data` the way model binding reads it. See [File uploads and form posts](#file-uploads-and-form-posts).
 - **Per-tool auth scope gate.** `[McpTool(RequiredScope = "orders:write")]` makes the generated tool verify the caller's OAuth scope before the loopback call. A denied check returns a structured JSON error without invoking the endpoint. See [Per-tool auth scope gate](#per-tool-auth-scope-gate).
 - **Tool-manifest integrity hash.** At compile time, `McpManifestGenerator` emits `McpIt.Generated.McpItManifest` with `AggregateHash`, `Json`, and `ToolNames`. `app.MapMcpManifest(McpIt.Generated.McpItManifest.Json)` serves it at `GET /mcp/manifest`. Snapshot the hash in CI to detect drift in tool names, descriptions, verbs, routes and parameter types. See [Tool-manifest integrity hash](#tool-manifest-integrity-hash).
 - **Safety hints from HTTP verbs.** MCP tool annotations are derived from the verb: GET is read-only and idempotent; POST, PUT, PATCH, and DELETE are flagged destructive (PUT and DELETE also idempotent). Exposing a destructive operation raises a build warning until you acknowledge it with `[McpTool(AllowDestructive = true)]`.
-- **MCPGEN diagnostics.** Build-time warnings keep your tool surface honest: `MCPGEN001` when a tool has no description, `MCPGEN002` when a destructive operation is exposed without acknowledgement, `MCPGEN003` when a versioned route token is present but no API version can be resolved.
+- **MCPGEN diagnostics.** Build-time warnings keep your tool surface honest: `MCPGEN001` when a tool has no description, `MCPGEN002` when a destructive operation is exposed without acknowledgement, `MCPGEN003` when a versioned route token is present but no API version can be resolved, `MCPGEN006` when `[McpToolBody]` is combined with a body parameter. Info-level hints: `MCPGEN004`/`MCPGEN005` for thin descriptions, `MCPGEN007` for a POST/PUT/PATCH tool that sends no body.
 - **API versioning.** URL-segment versioning (`Asp.Versioning` and the legacy `Microsoft.AspNetCore.Mvc.Versioning`) works out of the box. No changes to your controllers are required; see the [API versioning](#api-versioning) section below.
 - **Per-parameter descriptions.** XML `<param name="x">...</param>` doc comments on a `[McpTool]` action are emitted as `[Description]` on the generated tool's input parameters and surfaced in the MCP `inputSchema`, so agents see them alongside the type.
 - **Validation-constraint schema.** DataAnnotations on action or handler parameters (`[Range]`, `[StringLength]`, `[MinLength]`, `[MaxLength]`, `[RegularExpression]`, `[Required]`) are copied onto the generated tool's input parameters. The MCP SDK surfaces them as JSON Schema constraints (`minimum`, `maximum`, `minLength`, `maxLength`, `pattern`). No extra configuration is needed. See [Validation-constraint schema](#validation-constraint-schema).
-- **Tool `Title`.** `[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may show in their UI instead of the raw tool name. Without it, McpIt derives a title from the method name (inline-lambda tools get an empty title).
+- **Tool `Title`.** `[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may show in their UI instead of the raw tool name. Without it, McpIt derives a title from the method name, minus a trailing `Async` on `Task`/`ValueTask`-returning methods (inline-lambda tools get an empty title).
 - **OpenTelemetry spans.** McpIt emits spans from an `ActivitySource` named `"McpIt"` around every loopback call. Wire any OTel exporter with `.AddSource("McpIt")`; no extra packages needed.
 - **Source-generated body serialization.** Provide a `JsonSerializerContext` via `AddMcpEndpoints(o => o.SerializerOptions = ...)` to serialize request bodies without reflection at runtime. Omitting it falls back to reflective serialization. See [Native AOT](#native-aot) for what is and is not AOT-safe.
 - **Token-cost report.** The `mcp-token-report` tool measures what your tool list costs the model and can fail a CI build over a budget (see below).
@@ -204,13 +207,76 @@ builder.Services.AddMcpEndpoints(options =>
 
 **Forwarding requires an explicit `BaseAddress`.** Without forwarding, McpIt auto-detects the loopback host from the incoming request. That host comes from the client-controlled `Host` header, so forwarding credentials to an auto-detected host could leak them to a spoofed host. To prevent that, enabling `ForwardAuthorization` or `ForwardedHeaders` without setting `BaseAddress` throws at startup. Pin `BaseAddress` to the host you trust.
 
-By default a non-2xx response from your endpoint is returned to the agent as-is, which can surface a 401 page as if it were a successful result. Turn that into a real error:
+### Client IP, rate limits and IP rules
+
+The loopback call comes from `127.0.0.1` (or `::1`), so by default every MCP caller looks like localhost to your endpoints. Per-IP rate limiters (`Microsoft.AspNetCore.RateLimiting` partitioned by IP, AspNetCoreRateLimit, login or password-reset throttles), IP allow/block lists and audit logs then see one local client, and a limiter that exempts loopback or private addresses lets MCP callers skip brute-force protection entirely. Carry the caller's address on the loopback call:
 
 ```csharp
-options.ThrowOnUnsuccessfulResponse = true;   // non-2xx throws McpEndpointInvocationException
+builder.Services.AddMcpEndpoints(o => o.ForwardClientAddress = true);
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor);   // loopback is a known proxy by default
+
+app.UseForwardedHeaders();   // before rate limiting, auth and logging
 ```
 
-`McpEndpointInvocationException` carries the `StatusCode` and `ResponseBody`. This is opt-in to preserve the prior pass-through behavior.
+`ForwardClientAddress` appends the MCP request's `HttpContext.Connection.RemoteIpAddress` to the `X-Forwarded-For` chain (`<incoming chain>, <remote ip>`) and passes an incoming `X-Real-IP` through. McpIt only appends the peer address it observed; it never decides which client-supplied values to trust. That stays with `ForwardedHeadersMiddleware`, which honours `X-Forwarded-For` only when the immediate peer is in `KnownProxies`/`KnownNetworks`. Those trust `127.0.0.1` and `::1` by default; if you replace them, keep loopback in the list or the loopback call's header is ignored. When the MCP request already went through `UseForwardedHeaders` (your app sits behind a proxy), `RemoteIpAddress` is the client that middleware resolved, so the loopback resolves to the same client with the default `ForwardLimit` of 1. Nothing is added when there is no HttpContext or the remote address is unknown.
+
+It is off by default, so existing apps are unchanged. It does not require `BaseAddress`, because it sends no credentials, only addresses that describe the caller. With it on, `X-Forwarded-For` and `X-Real-IP` in `ForwardedHeaders` are handled by `ForwardClientAddress` rather than copied verbatim, so the chain is never duplicated. Before 1.6.1 the only workaround was `ForwardedHeaders.Add("X-Forwarded-For")`, which copies the chain but drops the MCP caller's own address unless a proxy in front already set it.
+
+**`[McpTool]` on `[AllowAnonymous]` actions.** An anonymous endpoint exposed as a tool (login, sign-up, password reset) is reachable by any MCP client. Its IP-based throttling only works with `ForwardClientAddress` (or an equivalent), so turn it on before exposing such actions, or keep them out of the tool surface.
+
+A 401 or 403 from a protected endpoint reaches the agent as a tool error (`HTTP 401 Unauthorized: ...`); see [Errors, binary answers and timeouts](#errors-binary-answers-and-timeouts).
+
+---
+
+## Errors, binary answers and timeouts
+
+### Endpoint errors
+
+A non-2xx answer is returned to the agent as a tool error (`isError: true`) whose text has the status code, the reason phrase and the response body, so the agent can tell a 401 (needs login) from a 404 (wrong id), read a validation message and fix its call, or wait after a 503:
+
+```json
+{"content":[{"type":"text","text":"HTTP 400 Bad Request: {\"title\":\"One or more validation errors occurred.\",\"errors\":{\"month\":[\"month must be 1-12\"]}}"}],"isError":true}
+```
+
+The body is cut at `MaxErrorBodyLength` characters (default 2000) and is never shaped by `[McpToolOutput]`. If your error pages can contain internals (stack traces, the developer exception page, SQL), show less:
+
+```csharp
+builder.Services.AddMcpEndpoints(o =>
+{
+    o.ErrorDetail = McpErrorDetail.Status;   // "HTTP 500 Internal Server Error", no body
+    // McpErrorDetail.None: only "The endpoint call failed."
+});
+```
+
+`ThrowOnUnsuccessfulResponse = true` throws `McpEndpointInvocationException` (with `StatusCode`, `ResponseBody` and `RequestUrl`) instead, for MCP call filters or other server-side code that wants an exception. It derives from the SDK's `McpException`, so the agent still gets an error result with the same `ErrorDetail` text rather than the SDK's generic "An error occurred invoking".
+
+### Binary answers
+
+The answer's `Content-Type` decides what the agent gets:
+
+| Content-Type | Tool result |
+|---|---|
+| `text/*`, JSON, XML (`image/svg+xml` too), YAML, CSV, none | text, shaped by `[McpToolOutput]` |
+| `image/*` | image content (base64 `data`, `mimeType`) |
+| `audio/*` | audio content |
+| anything else (`application/pdf`, `application/octet-stream`, office formats) | an embedded resource with a base64 `blob`, the `mimeType` and the URI `mcpit://endpoint/<path>` |
+
+Binary answers larger than `MaxBinaryBytes` (default 1 MiB) are replaced by a short text such as `Binary response not returned: application/pdf, 3.2 MB, over the McpEndpointsOptions.MaxBinaryBytes limit of 1 MB.`, since base64 content lands in the model's context. Set `MaxBinaryBytes = 0` to always return that text instead of the bytes.
+
+### Loopback timeouts and resilience
+
+A loopback call fails after `HttpClient`'s 100 seconds unless you set `Timeout` (`Timeout.InfiniteTimeSpan` is allowed). The agent then gets a tool error saying the endpoint did not answer in time and may still complete. Cancelling the MCP request (`notifications/cancelled`) cancels the loopback call too.
+
+```csharp
+builder.Services.AddMcpEndpoints(
+    o => o.Timeout = TimeSpan.FromMinutes(5),
+    http => http.AddStandardResilienceHandler());   // the loopback client's IHttpClientBuilder
+```
+
+The loopback `HttpClient` is a typed client named `McpEndpointsOptions.HttpClientName`, so `services.AddHttpClient(McpEndpointsOptions.HttpClientName)` reaches it as well (delegating handlers, a primary handler, Polly).
+
+**A timeout or retry does not undo a write.** When a call times out, the endpoint keeps running: a booking or payment can commit after the agent was told the call failed, and an agent (or a retry handler) that tries again makes it twice. For tools marked `AllowDestructive`, set a `Timeout` longer than the endpoint takes, make the endpoint idempotent (an idempotency key, or a check for an existing record), and keep retry handlers to idempotent requests.
 
 ---
 
@@ -234,6 +300,8 @@ When the check fails, the tool returns a JSON error:
 ```json
 {"error":"forbidden","tool":"cancelOrder","requiredScope":"orders:write"}
 ```
+
+For a tool with an [output schema](#output-schema-and-structured-content), this text is returned as an error result (`isError: true`), since it does not match the schema.
 
 The runtime helper that the generated code calls is `McpIt.McpScopeGuard`:
 
@@ -323,6 +391,20 @@ Nested `MapGroup` chains work: the generator walks the full chain and concatenat
 
 ---
 
+## Agent skill
+
+The [`skills/mcpit`](skills/mcpit/SKILL.md) skill teaches a coding agent to add McpIt to an ASP.NET Core project: install, `Program.cs` wiring, choosing and annotating endpoints, output trimming, auth forwarding and `MCPGEN` diagnostics. It uses the open Agent Skills format, so it works in Claude Code, Cursor, GitHub Copilot and other agents that load skills.
+
+```bash
+# Claude Code
+/plugin marketplace add norequest/McpIt
+/plugin install mcpit@mcpit
+```
+
+For other agents, copy the `skills/mcpit` folder into the agent's skills directory.
+
+---
+
 ## Token report tool
 
 `mcp-token-report` is an offline analyzer that shows how many tokens your `tools/list` surface spends in the model's context. AI agents load every tool's name, description, and input schema before the user asks anything, so a large tool surface is a real, recurring context cost. The tool reads a running MCP server or a saved `tools/list` JSON file, reports per-tool and total token counts, and can gate a build with `--budget`. It is fully offline and deterministic, so it is safe in CI.
@@ -362,6 +444,105 @@ public IEnumerable<Order> ListOrders() { ... }
 ```
 
 Given a response like `{ "id": 1, "customer": { "name": "Ada", "email": "..." }, "lines": [{ "sku": "A1", "qty": 2 }] }`, the projected output is `{ "id": 1, "customer": { "name": "Ada" }, "lines": [{ "sku": "A1" }] }`. The `email` and `qty` fields never reach the model.
+
+---
+
+## Output schema and structured content
+
+Since MCP protocol 2025-06-18 a tool can declare an `outputSchema` and return `structuredContent`, so clients can rely on the shape of the answer instead of parsing text. McpIt does this for every tool whose success type it can tell:
+
+| Endpoint returns | Output schema |
+|---|---|
+| `T`, `Task<T>`, `ValueTask<T>`, `ActionResult<T>`, `Task<ActionResult<T>>` | `T` |
+| `Ok<T>`, `Created<T>`, `Accepted<T>`, `Results<Ok<T>, NotFound, ...>` (minimal APIs) | `T` (when exactly one typed 2xx result) |
+| `IActionResult`, `ActionResult`, `IResult` with `[ProducesResponseType(typeof(T), 200)]`, `[ProducesResponseType<T>(201)]` or `[Produces(typeof(T))]` | `T` (the 200 entry, else the single 2xx type) |
+| `IActionResult` / `IResult` without those, `void`, `Task` | none |
+
+`T` must be an object (your class, record or struct) or a collection of anything (`List<T>`, `T[]`, `IEnumerable<T>`, ...). MCP structured content must be an object, so a collection is listed and returned as `{"result": [...]}`, the convention the MCP C# SDK uses. Strings, numbers, dates, `Guid`, `byte[]`, streams and file results, dictionaries, `object`, `JsonElement`, abstract types and types with `[JsonConverter]`/`[JsonPolymorphic]` get no output schema, because McpIt cannot promise their JSON is an object the schema describes.
+
+```csharp
+/// <summary>Gets an order by id.</summary>
+[HttpGet("{id}")]
+[McpTool]
+public async Task<ActionResult<Order>> GetOrder(int id) { ... }
+```
+
+`tools/list` shows `"outputSchema": {"type":"object","properties":{"id":...,"status":...}}`, and a call returns
+
+```json
+{"content":[{"type":"text","text":"{\"id\":7,\"status\":\"paid\"}"}],"structuredContent":{"id":7,"status":"paid"}}
+```
+
+The schema is built by the MCP SDK from `typeof(T)` (`[McpServerTool(UseStructuredContent = true, OutputSchemaType = typeof(T))]` on the generated tool) with the same serializer options and schema generation as the input schema, camelCase by default, matching ASP.NET Core's JSON output. If your API uses other JSON naming, pass matching options to `WithTools...(serializerOptions)` or opt out.
+
+- **Text is still there.** The text block holds the same JSON for clients that ignore `structuredContent`.
+- **What gets no `structuredContent`:** error answers (`isError: true`), binary answers, non-JSON answers, a `204 No Content`, and a JSON answer of the wrong kind (an array where an object was declared). Those are returned as before. A `RequiredScope` denial of a tool with an output schema is an error result.
+- **`[McpToolOutput]` turns it off.** Projected or truncated answers no longer match `T`, so a tool with `Fields`, `MaxItems` or `MaxLength` lists no output schema and returns text only.
+- **Opt out** with `[McpTool(StructuredOutput = false)]` for endpoints whose answers vary in shape. On a controller class it sets the default for its actions; an action that sets it wins.
+- **Native AOT:** the SDK creates the schema when tools are registered. Where reflection-based JSON is disabled, add the result types to the `JsonSerializerContext` you pass to the SDK's `WithTools...` call (as for `[FromBody]` input types), or opt out.
+
+---
+
+## Actions that read the request body themselves
+
+The input schema of a tool comes from the action's parameters. An action that reads `Request.Body` itself, instead of binding a `[FromBody]` parameter (common with `[RequestSizeLimit]`, content-type checks or custom parsing), has no body parameter to describe, so its tool would get an empty schema and send an empty body. Declare the body type with `[McpToolBody]`:
+
+```csharp
+/// <summary>Imports a batch of orders from a JSON payload.</summary>
+[HttpPost("import")]
+[RequestSizeLimit(64 * 1024)]
+[McpTool(Name = "importOrders", AllowDestructive = true)]
+[McpToolBody(typeof(ImportOrdersRequest), Description = "The source system and the orders to import.")]
+public async Task<IActionResult> ImportOrders()
+{
+    var request = await JsonSerializer.DeserializeAsync<ImportOrdersRequest>(Request.Body);
+    ...
+}
+```
+
+The tool gets a `body` argument with `ImportOrdersRequest`'s JSON schema, and the generated tool sends it as the JSON request body, exactly as it does for a `[FromBody]` parameter (including the source-generated `SerializerOptions` path, so add the type to your `JsonSerializerContext`). `Description` is optional and becomes the argument's description. `[McpToolBody]` also works on minimal-API handler methods and inline lambdas.
+
+- If the action also has a request-body parameter (`[FromBody]`, or a complex-type parameter), `[McpToolBody]` is ignored and `MCPGEN006` is reported: a request carries only one body.
+- If a real parameter is already named `body`, the argument is named `requestBody`.
+- A POST/PUT/PATCH tool that sends no body at all gets the Info-level hint `MCPGEN007`. Many such endpoints legitimately take no body (`POST orders/{id}/cancel`); it is a nudge, not a warning.
+
+---
+
+## File uploads and form posts
+
+An action that takes a file (`IFormFile`, `IFormFileCollection`, `IFormFile[]`, `List<IFormFile>`) or `[FromForm]` arguments reads a `multipart/form-data` body. Its tool gets file arguments the agent can fill and sends that body:
+
+```csharp
+public class UploadRequest
+{
+    /// <summary>The order the document belongs to.</summary>
+    public Guid OrderId { get; set; }
+    public string? Title { get; set; }
+    public IFormFile? File { get; set; }
+}
+
+/// <summary>Attaches a document to an order.</summary>
+[HttpPost("api/orders/documents")]
+[McpTool(AllowDestructive = true)]
+public Task<IActionResult> Upload([FromForm] UploadRequest request) => ...;
+```
+
+The agent calls it with:
+
+```json
+{ "request": { "orderId": "3f25e3c4-...", "title": "Invoice",
+               "file": { "fileName": "invoice.pdf", "contentType": "application/pdf", "contentBase64": "JVBERi0x..." } } }
+```
+
+- **Files.** Each file is a `McpFileArgument`: `fileName` and `contentBase64` are required, `contentType` defaults to `application/octet-stream`. A `data:application/pdf;base64,...` URL is accepted as `contentBase64` and supplies the type. File collections are arrays of it. The endpoint gets an ordinary `IFormFile` with that name, type and bytes.
+- **`[FromForm]` models** become one object argument generated from the model: file properties become `McpFileArgument`, other properties keep their type, and properties the agent leaves out are not sent, so the model keeps its defaults. Properties with `[Required]`/`[BindRequired]` or a non-nullable reference type are required, as MVC validates them. Nested objects are sent as `Parent.Child` fields; files inside nested objects and collections of objects are not supported.
+- **Part names** follow model binding: the parameter or property name, `[FromForm(Name = "...")]`, `[BindProperty(Name = "...")]`, `name.Member` when the model parameter has `[FromForm(Name = "name")]`. Collections repeat the key; values use the invariant culture. `[FromForm]` simple parameters are sent as form fields next to the files.
+- **Forms without files** (`[FromForm] string title`) are sent as `multipart/form-data` too; MVC and minimal APIs bind it like `application/x-www-form-urlencoded`.
+- **Limits.** `McpEndpointsOptions.MaxUploadBytes` (default 10 MiB) caps the decoded size of all files in one call. It is checked from the base64 length before anything is decoded, and a larger call fails with a tool error. Invalid base64 or an invalid content type also fails the tool with a message, without calling the endpoint. Base64 travels inside the MCP request, so the MCP endpoint's request size limit and the endpoint's own limits (`FormOptions.MultipartBodyLengthLimit`, `[RequestSizeLimit]`) still apply.
+- **File names** reach the endpoint without directory parts or control characters (`../../x.pdf` becomes `x.pdf`). Still treat `IFormFile.FileName` as untrusted, as for any upload.
+- **Minimal APIs.** Form-bound handlers validate antiforgery tokens when `UseAntiforgery()` is on; the loopback call has none, so mark API endpoints called by agents with `.DisableAntiforgery()`.
+- **Custom invokers** receive a `McpFormBody` as the body of `InvokeToolAsync`; send `McpFormBody.ToMultipartContent(maxUploadBytes)`. The default interface implementation throws `NotSupportedException` instead of sending it as JSON.
+- Passing a large file by MCP resource URI instead of base64 is not supported yet.
 
 ---
 
@@ -409,14 +590,14 @@ The model receives:
     "type": "object",
     "properties": {
       "pageSize": { "description": "Results per page, 1 to 100. (range: 1 to 100)", "type": "integer", "minimum": 1, "maximum": 100 },
-      "q": { "description": "Optional customer name filter, up to 50 chars. (max length: 50)", "type": ["string", "null"], "maxLength": 50 }
+      "q": { "description": "Optional customer name filter, up to 50 chars. (max length: 50)", "type": ["string", "null"], "maxLength": 50, "default": null }
     },
-    "required": ["pageSize", "q"]
+    "required": ["pageSize"]
   }
 }
 ```
 
-**Limitation:** parameter default values are not carried into the generated tool, so every parameter is listed in `required`. A nullable parameter is typed `["string", "null"]`, so the agent can pass `null` to leave it out.
+**Optional parameters.** A parameter is listed in `required` only when ASP.NET Core requires it. A parameter with a default value (`int page = 1`, `string countryCode = ""`), a nullable value type (`Guid?`), a nullable reference type (`string?`) and, in a `#nullable disable` context, any reference type (except a `[FromBody]` one) is optional: the generated tool parameter gets the same default (`= null` where there is none), so the agent can leave it out. Route parameters stay required unless the token is `{x?}` or `{x=default}`, and `[Required]` or `[BindRequired]` always makes a parameter required. A null value, or a value equal to the declared default, is left out of the query string, so the endpoint applies its own default.
 
 Attribute-to-schema mapping:
 
@@ -425,13 +606,13 @@ Attribute-to-schema mapping:
 - `[MinLength(n)]`: `minLength`.
 - `[MaxLength(n)]`: `maxLength`.
 - `[RegularExpression(pattern)]`: `pattern`.
-- `[Required]`: appends `(required)` to the description (every parameter is already in `required`).
+- `[Required]`: keeps the parameter in `required` and appends `(required)` to the description.
 
 ---
 
 ## Tool Title
 
-`[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may display in their UI instead of the raw tool name. Without a `Title`, McpIt derives one from the method name in title case; inline-lambda tools get an empty title unless you set one. All generated tools emit `openWorldHint: false`.
+`[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may display in their UI instead of the raw tool name. Without a `Title`, McpIt derives one from the method name in title case (a trailing `Async` on a `Task`/`ValueTask`-returning method is dropped); inline-lambda tools get an empty title unless you set one. All generated tools emit `openWorldHint: false`.
 
 ```csharp
 [McpTool(Name = "getOrder", Title = "Get Order by ID")]
@@ -460,7 +641,7 @@ No McpIt-specific packages are required. The `ActivitySource` is always present 
 
 The `McpIt` runtime library builds with `IsAotCompatible` and with trim and AOT analyzer warnings treated as errors. Full Native-AOT publishing of an app that uses generated tools is **not supported yet**:
 
-- Every generated tool, GET included, calls `IMcpEndpointInvoker.InvokeAsync(..., object? body, Type? bodyType, ...)`, which is annotated `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. Trim or AOT analysis of your app therefore reports IL2026/IL3050 for generated tools.
+- Every generated tool, GET included, calls `IMcpEndpointInvoker.InvokeToolAsync(..., object? body, Type? bodyType, ...)`, which is annotated `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. Trim or AOT analysis of your app therefore reports IL2026/IL3050 for generated tools.
 - `AddControllers()` (MVC) is not AOT-compatible, and the SDK's `WithToolsFromAssembly()` discovers tools with reflection.
 
 What you can do today is keep request-body serialization off the reflection path. By default, when a generated tool sends a `[FromBody]` payload, McpIt serializes it with reflective `System.Text.Json`. Supply a `JsonSerializerContext` via `SerializerOptions` instead:
@@ -469,7 +650,8 @@ What you can do today is keep request-body serialization off the reflection path
 // In Program.cs:
 builder.Services.AddMcpEndpoints(o =>
 {
-    o.SerializerOptions = new System.Text.Json.JsonSerializerOptions
+    // Start from JsonSerializerDefaults.Web to keep the camelCase names the tool schema shows.
+    o.SerializerOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
     {
         TypeInfoResolver = SampleJsonContext.Default
     };
@@ -480,7 +662,11 @@ builder.Services.AddMcpEndpoints(o =>
 internal partial class SampleJsonContext : JsonSerializerContext { }
 ```
 
-When `SerializerOptions` is set, the loopback request-body path calls `GetTypeInfo(bodyType)` instead of reflective `JsonSerializer.Serialize`. Omitting `SerializerOptions` falls back to reflective serialization (the zero-config default).
+When `SerializerOptions` is set, the loopback request-body path calls `GetTypeInfo(bodyType)` instead of reflective `JsonSerializer.Serialize`. Omitting `SerializerOptions` falls back to reflective serialization (the zero-config default) with `JsonSerializerDefaults.Web`, so bodies are sent in camelCase, the names the tool's input schema shows. Options you supply are used as they are: start from `JsonSerializerDefaults.Web` (as above) to keep camelCase, or set your own naming policy. `SerializerOptions` is also the way to change body naming or converters when AOT is not a concern.
+
+File uploads and `[FromForm]` arguments are not serialized: the generated tool builds a `McpFormBody` from the arguments and the invoker sends it as `multipart/form-data` without reflection, so those types need no `[JsonSerializable]` entry.
+
+A `TypeInfoResolver` is optional. `o.SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web) { ... }` without one serializes bodies with reflection-based metadata and your settings, as `JsonSerializer` does. A source-generated context is required only where reflection-based serialization is disabled (Native AOT, `JsonSerializerIsReflectionEnabledByDefault=false`); there `AddMcpEndpoints` throws at startup if the resolver is missing.
 
 ---
 
@@ -516,8 +702,6 @@ app.MapMcpManifest(McpIt.Generated.McpItManifest.Json, "/api/tool-manifest");
 
 ## Help agents find the right tool (1.5.0)
 
-> **Unreleased.** These APIs ship in McpIt 1.5.0. The current NuGet release is 1.4.0.
-
 Agents pick tools by reading names and descriptions. When an API exposes many tools, or a user's wording differs from your endpoint names, the agent can miss the right one. 1.5.0 adds discovery metadata and an offline search tool.
 
 **Tag tools with a category, keywords and a priority:**
@@ -546,6 +730,31 @@ builder.Services.AddMcpServer()
     .WithToolsFromAssembly()
     .WithToolSearch(McpItToolCatalog.Tools);
 ```
+
+A tool without a description is ranked on words taken from its HTTP verb, route segments and parameter names (`reservationNumber` counts as "reservation" and "number"; DELETE adds "delete" and "remove"). That text is used for ranking only and never shown to clients. Matching stays lexical: add `Keywords` for true synonyms such as "booking" for a reservations endpoint.
+
+**Search-only mode for large APIs (1.7.0+).** By default `tools/list` still returns every tool, so `search_tools` saves no tokens: ~150 tools can cost ~45k tokens before the first call. In search-only mode `tools/list` returns only `search_tools`, the tools you pin, and any tool that is not in the catalog (hand-written tools, for example). Each `search_tools` result then carries the tool's full `inputSchema`, and `tools/call` keeps accepting every tool by name:
+
+```csharp
+builder.Services.AddMcpServer()
+    .WithHttpTransport(o => o.Stateless = true)
+    .WithToolsFromAssembly()
+    .WithToolSearch(McpItToolCatalog.Tools, o =>
+    {
+        o.Mode = ToolSearchMode.SearchOnly;
+        o.AlwaysListed.Add("getProfile");   // catalog tools the agent needs on every task
+        o.EnableCallTool = true;            // optional call_tool(name, arguments) meta-tool
+    });
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `Mode` | `ListAll` | `SearchOnly` hides the catalog tools from `tools/list` and adds `inputSchema` to search results. |
+| `AlwaysListed` | empty | Catalog tool names kept in `tools/list` in search-only mode. A name that is not in the catalog throws at startup. |
+| `EnableCallTool` | `false` | Adds `call_tool(name, arguments)` for clients that only call tools they saw in `tools/list`. |
+| `CallToolName` | `call_tool` | Renames that meta-tool. |
+
+`call_tool` does not invoke the target itself: a request filter placed first in the server's `tools/call` pipeline rewrites the request into a call of the named tool, so your other request filters, `RequiredScope` gates, tracing and logging see the real tool. Hiding uses a `tools/list` request filter too; hidden tools stay registered. The list is the same for every session: the dynamic variant (adding found tools to a session's list with `notifications/tools/list_changed`) is not implemented.
 
 **Discovery documents.** Let agents and crawlers find your MCP server before they connect. `MapMcpDiscovery` builds three documents once at startup from the same catalog:
 
@@ -621,7 +830,7 @@ More questions (authentication, minimal APIs, output size, versioning): [docs/fa
 
 # McpIt FAQ
 
-Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.4.0 (current NuGet release) unless marked otherwise.
+Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 1.7.0 (current NuGet release) unless marked otherwise.
 
 - Package: [`McpIt` on NuGet](https://www.nuget.org/packages/McpIt)
 - Source: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
@@ -673,7 +882,7 @@ Build and run. The tools are listed by `tools/list` at `/mcp`.
 
 ### How do I turn a controller action into an MCP tool?
 
-Put `[McpTool]` on the action. The tool name defaults to the camelCase method name; set `Name` to choose it. The XML `<summary>` becomes the tool description and each `<param>` becomes a parameter description. Placing `[McpTool]` on the controller class only sets defaults (for example `NamePrefix`) and does not expose anything on its own.
+Put `[McpTool]` on the action. The tool name defaults to the camelCase method name, without a trailing `Async` when the method returns `Task`/`ValueTask` (kept if dropping it would collide with another tool's name); set `Name` to choose it. The XML `<summary>` becomes the tool description and each `<param>` becomes a parameter description. Placing `[McpTool]` on the controller class only sets defaults (for example `NamePrefix`) and does not expose anything on its own.
 
 ### How do I turn a minimal-API endpoint into an MCP tool?
 
@@ -730,7 +939,7 @@ It is already there: `McpIt` depends on `ModelContextProtocol.AspNetCore` (1.4.0
 
 ### What exactly does the source generator produce?
 
-For each `[McpTool]` endpoint, a static class marked `[McpServerToolType]` with a method marked `[McpServerTool(Name, Title, ReadOnly, Destructive, Idempotent, OpenWorld = false)]`. Its parameters mirror the endpoint's route, query and body parameters, with `[Description]` and DataAnnotations copied over. Parameter default values are not carried over, so every parameter is listed as required in the input schema (nullable types accept `null`). It also emits `McpIt.Generated.McpItManifest` (tool names, a JSON manifest and an aggregate SHA-256 hash) and, from 1.5.0, `McpIt.Generated.McpItToolCatalog` (an `internal` build-time list of tool descriptors).
+For each `[McpTool]` endpoint, a static class marked `[McpServerToolType]` with a method marked `[McpServerTool(Name, Title, ReadOnly, Destructive, Idempotent, OpenWorld = false)]`. Its parameters mirror the endpoint's route, query and body parameters, with `[Description]` and DataAnnotations copied over. A parameter ASP.NET Core treats as optional (a default value, a nullable type, or a reference type in a `#nullable disable` context) keeps its default, or gets `= null`, so it is not in the schema's `required` list and the agent can leave it out. It also emits `McpIt.Generated.McpItManifest` (tool names, a JSON manifest and an aggregate SHA-256 hash) and, from 1.5.0, `McpIt.Generated.McpItToolCatalog` (an `internal` build-time list of tool descriptors).
 
 ### Does McpIt need an OpenAPI or Swagger document?
 
@@ -766,11 +975,22 @@ builder.Services.AddMcpEndpoints(o =>
     o.BaseAddress = new Uri("https://localhost:5001/");   // required when forwarding
     o.ForwardAuthorization = true;                         // copy Authorization
     o.ForwardedHeaders.Add("X-Api-Key");                   // and any other named headers
-    o.ThrowOnUnsuccessfulResponse = true;                  // surface 401/403/500 as errors
 });
 ```
 
-Forwarding without a pinned `BaseAddress` throws at startup, because an auto-detected host comes from the client-controlled `Host` header.
+Forwarding without a pinned `BaseAddress` throws at startup, because an auto-detected host comes from the client-controlled `Host` header. A 401 or 403 reaches the agent as a tool error with the status and body.
+
+### What does the agent see when an endpoint fails or returns a file?
+
+A non-2xx answer becomes a tool error (`isError: true`) with text such as `HTTP 404 Not Found: {...}`. Set `AddMcpEndpoints(o => o.ErrorDetail = McpErrorDetail.Status)` to leave error bodies out, or `McpErrorDetail.None` to hide the status too. An image comes back as MCP image content, audio as audio content, and other binary types (PDF, Excel, `application/octet-stream`) as an embedded resource with a base64 blob, up to `MaxBinaryBytes` (1 MiB by default); larger files are described in one line instead. A loopback call that exceeds `Timeout` (100 s by default) returns an error saying the endpoint may still complete it.
+
+### Can an agent call an endpoint that takes a file upload?
+
+Yes. An `IFormFile`, `IFormFileCollection`/`IFormFile[]`/`List<IFormFile>` or `[FromForm]` model argument becomes a file argument `{ "fileName", "contentType", "contentBase64" }` (or an array of them, or an object generated from the model), and the tool posts `multipart/form-data` with the part names model binding reads. `McpEndpointsOptions.MaxUploadBytes` (10 MiB by default) caps the files of one call; invalid base64 is a tool error. Minimal-API form handlers need `.DisableAntiforgery()`, since the loopback call carries no antiforgery token. Resource URIs instead of base64 are not supported yet.
+
+### My per-IP rate limits and IP rules see every agent as 127.0.0.1
+
+Tools call your endpoints over loopback, so the endpoint sees the app itself as the client. Set `o.ForwardClientAddress = true` (1.6.1+): McpIt appends the MCP caller's address to `X-Forwarded-For`, and `app.UseForwardedHeaders()` (with `ForwardedHeaders = ForwardedHeaders.XForwardedFor`; loopback is a known proxy by default) restores it as `RemoteIpAddress`. See the README's [Client IP section](../README.md#client-ip-rate-limits-and-ip-rules).
 
 ### Can I require an OAuth scope per tool?
 
@@ -792,7 +1012,11 @@ Serve the generated manifest with `app.MapMcpManifest(McpIt.Generated.McpItManif
 [McpToolOutput(Fields = new[] { "id", "customer.name", "lines[].sku" }, MaxItems = 20, MaxLength = 2000)]
 ```
 
-`Fields` projects the JSON response (top-level names, dot paths, `[]` array markers), `MaxItems` keeps the first N elements when the response root is a JSON array (nested arrays are not capped), `MaxLength` truncates the result. Malformed JSON passes through untouched.
+`Fields` projects the JSON response (top-level names, dot paths, `[]` array markers), `MaxItems` keeps the first N elements when the response root is a JSON array (nested arrays are not capped), `MaxLength` truncates the result. Malformed JSON passes through untouched. Shaping turns the tool's `outputSchema` and `structuredContent` off, because the shaped answer no longer matches the result type.
+
+### Do tools declare an output schema and return structured content?
+
+Yes, when McpIt can tell the endpoint's success type (1.7.0+): `Task<Order>`, `ActionResult<Order>`, `Ok<Order>` / `Results<Ok<Order>, NotFound>`, or `[ProducesResponseType(typeof(Order), 200)]` on an `IActionResult` / `IResult`. The tool lists `Order` as its `outputSchema`, and a 2xx JSON answer comes back as `structuredContent` plus the same JSON as text. A collection is wrapped as `{"result": [...]}`, since structured content must be an object. Strings, primitives, files, dictionaries and untyped `IActionResult` actions get no schema. Opt out with `[McpTool(StructuredOutput = false)]`. The manifest hash does not cover the output schema. See the README's [Output schema and structured content](../README.md#output-schema-and-structured-content).
 
 ### How do I measure how many tokens my tool definitions cost?
 
@@ -813,9 +1037,9 @@ It reads any MCP server (or a saved `tools/list` JSON), prints per-tool and tota
 
 ### Does McpIt support Native AOT?
 
-Not fully yet. The `McpIt` runtime library is marked `IsAotCompatible` and builds with trim and AOT analyzer warnings treated as errors. But every generated tool (GET included) calls `IMcpEndpointInvoker.InvokeAsync(..., object?, Type?, ...)`, which is annotated `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, so your app gets IL2026/IL3050 warnings under trim or AOT analysis. `AddControllers()` (MVC) is not AOT-compatible either.
+Not fully yet. The `McpIt` runtime library is marked `IsAotCompatible` and builds with trim and AOT analyzer warnings treated as errors. But every generated tool (GET included) calls `IMcpEndpointInvoker.InvokeToolAsync(..., object?, Type?, ...)`, which is annotated `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, so your app gets IL2026/IL3050 warnings under trim or AOT analysis. `AddControllers()` (MVC) is not AOT-compatible either.
 
-What helps today: supply a source-generated `JsonSerializerContext` through `AddMcpEndpoints(o => o.SerializerOptions = ...)` so request bodies are serialized without reflection at runtime. The repository also has a manual AOT publish script (`benchmarks/aot-publish-smoke.sh`); it is not run by CI.
+What helps today: supply a source-generated `JsonSerializerContext` through `AddMcpEndpoints(o => o.SerializerOptions = ...)` so request bodies are serialized without reflection at runtime. Start the options from `JsonSerializerDefaults.Web` to keep the camelCase names the tool schema shows. Options without a `TypeInfoResolver` also work, through reflection; with reflection disabled, `AddMcpEndpoints` throws at startup until you set one. The repository also has a manual AOT publish script (`benchmarks/aot-publish-smoke.sh`); it is not run by CI.
 
 ### Does it work with API versioning?
 
@@ -848,6 +1072,21 @@ app.MapMcpDiscovery(McpItToolCatalog.Tools, o => o.ServerName = "com.example/ord
 ```
 
 `McpItToolCatalog` is `internal`, one per assembly with tools, so this works when the `[McpTool]` endpoints are in the same project as `Program.cs`; for tools in a class library, expose `McpItToolCatalog.Tools` from that library through a public static property and pass that in. Info diagnostics `MCPGEN004` (description has fewer than four words or only repeats the tool's name or title) and `MCPGEN005` (parameter without description) flag weak descriptions. See the README section "Help agents find the right tool (1.5.0)".
+
+### `search_tools` is registered, but `tools/list` still returns every tool. How do I make it smaller?
+
+That is the default (`ToolSearchMode.ListAll`): `search_tools` is added next to your tools. For a large API, switch to search-only mode (1.7.0+):
+
+```csharp
+.WithToolSearch(McpItToolCatalog.Tools, o =>
+{
+    o.Mode = ToolSearchMode.SearchOnly;
+    o.AlwaysListed.Add("getProfile");   // optional: catalog tools to keep listed
+    o.EnableCallTool = true;            // optional: call_tool(name, arguments)
+});
+```
+
+`tools/list` then returns `search_tools`, `call_tool` when enabled, the pinned tools and any tool outside the catalog. Search results include each tool's `inputSchema`, and `tools/call` accepts every tool by name, listed or not. Enable `call_tool` for clients that refuse to call a tool they did not see in `tools/list`; it dispatches through the server's own `tools/call` pipeline, so request filters, scope gates and tracing still apply.
 
 
 ---
@@ -940,7 +1179,7 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 | Safety annotations | Set by hand | Derived from the HTTP verb; destructive endpoints need `AllowDestructive = true` |
 | Execution | Your tool method's code | Loopback HTTP call into your endpoint (full pipeline) |
 | Response shaping | Your code | `[McpToolOutput(Fields, MaxItems, MaxLength)]` |
-| Auth to protected endpoints | Your code | `ForwardAuthorization`, `ForwardedHeaders`, `RequiredScope` |
+| Auth to protected endpoints | Your code | `ForwardAuthorization`, `ForwardedHeaders`, `ForwardClientAddress`, `RequiredScope` |
 | Tool-surface hash | Not provided | `McpItManifest.AggregateHash`, `MapMcpManifest` |
 | Prompts, resources, sampling | Yes | Not generated; use the SDK directly in the same app |
 | Non-HTTP tools (stdio, local processes) | Yes | Not the target use case |
@@ -964,7 +1203,285 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
-## [1.5.0] - Unreleased
+## [1.7.0] - 2026-12-04
+
+### Added
+
+- **`McpEndpointsOptions.Timeout` and access to the loopback `HttpClient`**
+  ([#19](https://github.com/tmatiashvili/McpIt/issues/19)). Loopback calls were stuck at
+  `HttpClient`'s 100 s timeout, so a slow endpoint failed as a tool call, and a write could commit
+  after the agent was told it failed. `Timeout` (a `TimeSpan`, `Timeout.InfiniteTimeSpan`
+  allowed) sets the loopback client's timeout; `null` keeps 100 s. A timeout now reaches the agent
+  as a tool error that names the call and the limit and warns that the endpoint may still complete,
+  instead of "An error occurred invoking". The new overload
+  `AddMcpEndpoints(configure, configureHttpClient)` hands you the loopback client's
+  `IHttpClientBuilder` for resilience handlers; the client is also reachable by its name,
+  `McpEndpointsOptions.HttpClientName`. The existing `AddMcpEndpoints` signature is unchanged.
+  Cancelling the MCP request already cancelled the loopback call; this is now tested. The README
+  and the `AllowDestructive` XML doc describe the duplicate-write risk of timeouts and retries.
+- **Search-only tool search mode: `tools/list` stops returning every tool**
+  ([#21](https://github.com/tmatiashvili/McpIt/issues/21)). `search_tools` was added next to
+  every tool, so a large API (~150 tools, ~45k tokens of `tools/list`) saved nothing.
+  `.WithToolSearch(McpItToolCatalog.Tools, o => o.Mode = ToolSearchMode.SearchOnly)` makes
+  `tools/list` return only `search_tools`, the catalog tools named in
+  `McpToolSearchOptions.AlwaysListed`, and tools outside the catalog. Search results then include
+  each tool's full `inputSchema`, and `tools/call` still accepts every tool by name. The default,
+  `ToolSearchMode.ListAll`, keeps today's behavior. Hiding is a `tools/list` request filter;
+  hidden tools stay registered. The dynamic `notifications/tools/list_changed` variant is not
+  implemented.
+- **Optional `call_tool(name, arguments)` meta-tool**
+  ([#21](https://github.com/tmatiashvili/McpIt/issues/21)), for clients that only call tools
+  they saw in `tools/list`. Enable it with `McpToolSearchOptions.EnableCallTool` (rename with
+  `CallToolName`). A request filter placed first in the server's `tools/call` pipeline rewrites
+  the call into one for the named tool, so other request filters, `RequiredScope` gates, tracing
+  and logging see the real tool. `arguments` may also arrive as a JSON string.
+- **Tools without a description rank on their verb, route and parameter names**
+  ([#21](https://github.com/tmatiashvili/McpIt/issues/21)). The ranker builds text from the HTTP
+  verb ("find", "show" for GET; "remove" for DELETE; ...), route segments and parameter names
+  (split on camelCase and kebab-case) and indexes it at description weight. It is used for
+  ranking only; clients still see no description. "find a booking by its number" can now find a
+  description-less `searchReservations` with a `reservationNumber` parameter.
+- **Typed results list an `outputSchema` and return `structuredContent`**
+  ([#22](https://github.com/tmatiashvili/McpIt/issues/22)). A tool whose endpoint returns `T`,
+  `Task<T>`, `ActionResult<T>`, `Ok<T>` / `Results<Ok<T>, ...>`, or an `IActionResult` / `IResult`
+  with `[ProducesResponseType(typeof(T), 2xx)]` (also `[ProducesResponseType<T>]` and
+  `[Produces(typeof(T))]`) now lists `T` as its `outputSchema`, built by the MCP SDK
+  (`[McpServerTool(UseStructuredContent = true, OutputSchemaType = typeof(T))]`) with the same
+  JSON schema generation as the input schema. A 2xx JSON answer is returned as `structuredContent`
+  next to the unchanged text block. A collection `T` is listed and returned as
+  `{"result": [...]}`, as the SDK does for non-object results. No schema is listed for strings,
+  primitives, dates, `byte[]`, streams, file results, dictionaries, `object`/`JsonElement`, an
+  `IActionResult` without `[ProducesResponseType]`, or tools with `[McpToolOutput]` shaping (a
+  shaped answer no longer matches the type). Errors, binary answers and answers of the wrong kind
+  (non-JSON, or an array where an object was declared) carry no `structuredContent`. On by
+  default; opt out with `[McpTool(StructuredOutput = false)]` on an action or, as a default, on a
+  controller. The `RequiredScope` denial of a tool with an `outputSchema` is now an error result
+  (`isError: true`), since it carries no `structuredContent`. Public API: `McpStructuredContent`,
+  `McpToolOutputShape(maxLength, fields, maxItems, structuredContent)`,
+  `McpToolOutputShape.StructuredContent` and `HasShaping`. The manifest hash does not cover output
+  schemas, so existing snapshots are unchanged.
+- **File uploads: `IFormFile`, `IFormFileCollection` and `[FromForm]` arguments are sent as
+  `multipart/form-data`** ([#23](https://github.com/tmatiashvili/McpIt/issues/23)). The input
+  schema of such a tool described the `IFormFile` interface (`contentDisposition`, `headers`,
+  `length`, ...) and the call went out as JSON, so the endpoint never got a file. A file argument
+  is now a `McpFileArgument` object, `{ "fileName", "contentType" (optional, default
+  `application/octet-stream`), "contentBase64" }` (a `data:` URL is accepted too);
+  `IFormFileCollection`, `IFormFile[]`, `List<IFormFile>` and `IEnumerable<IFormFile>` become
+  arrays of it. A `[FromForm]` model becomes an object argument generated from the model: file
+  members become `McpFileArgument`, ordinary members keep their type, and members the agent leaves
+  out are not sent. The tool sends a `McpFormBody`: file parts with the file name and content type,
+  and form fields in the names MVC binds (parameter or property name, `[FromForm(Name)]`,
+  `[BindProperty(Name)]`, `prefix.Member` for a named model, `Parent.Child` for nested objects,
+  repeated keys for collections, invariant culture). `[FromForm]` posts without files are sent as
+  `multipart/form-data` too, which MVC and minimal APIs bind like a URL-encoded form.
+  `HttpClientMcpEndpointInvoker` recognizes the body (no reflection, no JSON); invalid base64 or a
+  bad content type fails the tool with a message, and the new `McpEndpointsOptions.MaxUploadBytes`
+  (default 10 MiB, checked before decoding) caps the files of one call. File names lose directory
+  parts and control characters. Custom `IMcpEndpointInvoker` implementations get a
+  `NotSupportedException` for such tools unless they send `McpFormBody.ToMultipartContent()`. The
+  tool manifest fingerprints file arguments as `McpFileArgument`, so the hash changes for tools
+  that take files. Not supported yet: MCP resource URIs instead of base64, files inside nested
+  objects of a `[FromForm]` model, and collections of objects in a form model.
+
+### Changed
+
+- **Behavior change: request bodies are sent in camelCase by default**
+  ([#11](https://github.com/tmatiashvili/McpIt/issues/11)). With `SerializerOptions` unset, bodies
+  were serialized with the bare `System.Text.Json` defaults, so property names went out in
+  PascalCase (`{"In":true}`) while the tool's input schema told the agent camelCase
+  (`{"in":true}`). `[FromBody]` binding is case-insensitive by default, which hid this, but an
+  endpoint that matches names exactly, or a model with camelCase `[JsonPropertyName]`, got missing
+  fields. Bodies now use `JsonSerializerDefaults.Web` (camelCase), the naming the MCP SDK and
+  ASP.NET Core use. Options you set in `SerializerOptions` are used unchanged: if they start from
+  `new JsonSerializerOptions()` they still send PascalCase, so start from
+  `new JsonSerializerOptions(JsonSerializerDefaults.Web)` (the sample and README now do). An app
+  that relies on PascalCase bodies can set its own options with no naming policy.
+- **Behavior change: a non-2xx answer is a tool error with its status and body**
+  ([#17](https://github.com/tmatiashvili/McpIt/issues/17)). By default an error answer was returned
+  to the agent as a normal, successful result, and with `ThrowOnUnsuccessfulResponse = true` the
+  SDK replaced the exception's message with "An error occurred invoking 'x'", so the agent could
+  not tell a 401 from a 404, a fixable 400 or a 503. Generated tools now return an error result
+  (`isError: true`) whose text is `HTTP 400 Bad Request: {body}`, with the body capped at the new
+  `MaxErrorBodyLength` (2000 characters) and not shaped by `[McpToolOutput]`. The new
+  `McpEndpointsOptions.ErrorDetail` (`StatusAndBody` by default, `Status`, `None`) hides bodies or
+  the status for apps whose error pages contain internals; the default shows no more than the
+  previous pass-through did. `McpEndpointInvocationException` now derives from
+  `ModelContextProtocol.McpException` and, when thrown by the invoker, carries the same
+  `ErrorDetail` text as its message, which the SDK passes to the agent; `ThrowOnUnsuccessfulResponse`
+  stays for server-side code that wants the exception.
+- **Behavior change: binary answers are returned as MCP content instead of corrupted text**
+  ([#18](https://github.com/tmatiashvili/McpIt/issues/18)). A `File(bytes, "image/png")`, a PDF or
+  an Excel export was decoded as UTF-8, turning invalid sequences into U+FFFD. The answer's
+  `Content-Type` now decides: `image/*` becomes image content, `audio/*` audio content, and other
+  non-text types (`application/pdf`, `application/octet-stream`, office formats) an embedded resource
+  with a base64 blob and its MIME type. Text types (`text/*`, JSON, XML including SVG, YAML, CSV, or
+  no content type) stay text, decoded with the answer's charset, and are the only answers
+  `[McpToolOutput]` shapes. The new `McpEndpointsOptions.MaxBinaryBytes` (1 MiB by default) replaces
+  larger files with a one-line description (type and size); `0` always returns the description.
+- **Generated tools return `CallToolResult`** (for #17 and #18). The generated `Invoke` method now
+  returns `Task<CallToolResult>` and calls the new `IMcpEndpointInvoker.InvokeToolAsync(...,
+  McpToolOutputShape? output, ...)`. The member has a default implementation, so custom invokers
+  still compile; without an override it returns their `InvokeAsync` text as before. Code that
+  invoked generated tool methods directly (for example through reflection in tests) and expected
+  `Task<string>` must read the text block of the result. The string `InvokeAsync` overloads are
+  unchanged. New public types: `McpEndpointResponse` (status, reason, media type, text or bytes,
+  returned by the new `HttpClientMcpEndpointInvoker.SendAsync`), `McpToolResults` (builds the tool
+  result from it, for custom invokers), `McpToolOutputShape` and `McpErrorDetail`.
+
+### Fixed
+
+- **`SerializerOptions` without a `TypeInfoResolver` no longer makes every body tool call throw**
+  ([#12](https://github.com/tmatiashvili/McpIt/issues/12)). Setting
+  `o.SerializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)` to change naming
+  built and started, then failed each call with a body with
+  `NotSupportedException: JsonTypeInfo metadata ... TypeInfoResolver of type '<null>'`, which the
+  agent saw only as "An error occurred invoking". Options without a resolver now fall back to
+  reflection-based metadata with your settings, as `JsonSerializer` does; options with a
+  source-generated context keep the reflection-free path. Where reflection-based serialization is
+  disabled (Native AOT), `AddMcpEndpoints` throws at startup with a message naming
+  `TypeInfoResolver` instead of failing on the first call. The `SerializerOptions` XML doc and the
+  README say when a resolver is required.
+- **XML doc descriptions keep `<see cref>`/`<paramref>` text and lose line indentation**
+  ([#20](https://github.com/tmatiashvili/McpIt/issues/20)). Tool and parameter descriptions
+  read `<summary>` and `<param>` as raw element text, so self-closing `<see cref="..."/>` and
+  `<paramref name="..."/>` vanished and the indentation of continuation `///` lines stayed
+  ("ru from , else the catalogue's     English name"). Now `<see cref>`/`<seealso cref>` become
+  the symbol's simple name (`Services.CityNames.MaxCityUids` → `MaxCityUids`; doc-ID prefixes,
+  generic arity and parameter lists dropped) or the element's own text when it has some;
+  `<see langword>` becomes the keyword, `<see href>` its text or URL, `<paramref>`/
+  `<typeparamref>` the name, `<c>`/`<code>` their text and `<para>` a line break (folded to a
+  space in `[Description]`); other whitespace runs collapse to one space. Applies to
+  controllers and minimal-API method-group handlers alike. The manifest hash uses the cleaned
+  description, so `AggregateHash` changes once for tools whose doc comments contained such
+  markup or multi-line text.
+- **Route parameters with constraints, optional markers, defaults or a catch-all are substituted
+  in the loopback path** ([#13](https://github.com/tmatiashvili/McpIt/issues/13)). Only a bare
+  `{id}` was matched, so `{id:long}` went out literally (`/api/items/%7Bid:long%7D`, a 404) with
+  the value moved to the query string, and a parameter named in the controller's
+  `[Route("api/orders/{orderId:guid}/lines")]` was sent as a JSON body on a GET. Route tokens are
+  now parsed the way ASP.NET Core does: `{id:int:min(1)}`, `{x?}`, `{x=5}`, `{*rest}` and
+  `{**rest}` all bind to the argument of that name (case-insensitive), at action and controller
+  level. A catch-all keeps its `/` separators, escaping each segment on its own; an optional or
+  defaulted token with no value becomes empty or its route default. Route values cannot leave
+  the tool's route: a `.` or `..` value or segment, and in a catch-all a backslash or a
+  percent-encoded dot, slash or backslash, is refused with a tool error, and so is a finished
+  path with a `.` or `..` segment composed from several values (`files/{a}.{b}`) (HttpClient would
+  otherwise normalize `../../admin` into a call to another endpoint, with any forwarded
+  credentials). A plain `{id}` value is always one escaped segment (`a/b` goes out as `a%2Fb`). `Guid`, `DateTimeOffset`, `TimeSpan`, `DateOnly`,
+  `TimeOnly`, `Uri` and `Version` arguments are now route or query values, never a JSON body.
+  The manifest `route` keeps the declared template.
+- **Action routes starting with `~/` or `/` replace the controller prefix**
+  ([#14](https://github.com/tmatiashvili/McpIt/issues/14)). ASP.NET Core treats such an action
+  template as absolute, but McpIt still joined it to the controller's `[Route]`, so
+  `[HttpGet("~/api/extras/availability")]` on a controller routed at `api/orders/{orderId}/extras`
+  called `/api/orders/%7BorderId%7D/extras/~/api/extras/availability` and got a 404. The action
+  template is now used alone, as MVC does, for the loopback path, the manifest `route` (and so its
+  hash) and the tool catalog.
+- **A complex `[FromQuery]` parameter is sent as query-string pairs, not a JSON body**
+  ([#15](https://github.com/tmatiashvili/McpIt/issues/15)). `[FromQuery] DateOptionsRequest
+  request` went out as a JSON body, even on a GET, so the endpoint saw every property as default.
+  It is now flattened the way MVC model binding reads it: public settable properties become
+  `Name=value` pairs (`IsFrom=true&CountryCode=TR&Year=2027&Month=5`), collections of simple
+  values repeat the key (`Days=1&Days=15`), `[FromQuery(Name = ...)]`, `[BindProperty(Name = ...)]`
+  and `[ModelBinder(Name = ...)]` names are used, a `[FromQuery(Name = "r")]` on the parameter
+  prefixes the keys (`r.Year`), nested classes use `Parent.Child` keys, `[BindNever]` members are
+  skipped and null members are left out. Values use the invariant culture (dates in round-trip
+  format). Since MVC creates the object even when no key matches, the argument is optional. The
+  same applies to `[AsParameters]` on minimal APIs, where a member named in the route template
+  fills the route. The tool's input schema stays nested (`request: { isFrom, countryCode, ... }`),
+  as before; only the loopback request changed. `[FromQuery(Name = ...)]` on a simple parameter is
+  now used as its query key too.
+- **Optional parameters are no longer `required`, and calls without them work**
+  ([#16](https://github.com/tmatiashvili/McpIt/issues/16)). Every parameter used to be listed
+  in `required`, and the MCP SDK refused a call that left one out (`The arguments dictionary is
+  missing a value for the required parameter ...`), which the agent saw only as a generic tool
+  error. A parameter is now optional when ASP.NET Core treats it so: a default value
+  (`string countryCode = ""`, `int page = 1`), a nullable value type (`Guid?`), a nullable
+  reference type (`string?`) and, in a `#nullable disable` context, any reference type except a
+  `[FromBody]` one. The generated tool parameter gets the same default (or `= null`), so the SDK
+  leaves it out of `required`, shows the `default` in the schema and accepts a call without it.
+  Route parameters stay required unless the token is `{x?}` or `{x=default}`; `[Required]` and
+  `[BindRequired]` always keep a parameter required; a non-nullable value type without a default
+  stays required. A null value or a value equal to the declared default is left out of the query
+  string, so the endpoint applies its own default. In the generated signature (and so in the
+  schema's property order) optional parameters now follow the required ones, which C# requires.
+
+## [1.6.1] - 2026-12-04
+
+### Added
+
+- **`McpEndpointsOptions.ForwardClientAddress`: the MCP caller's IP reaches your endpoints**
+  ([#10](https://github.com/tmatiashvili/McpIt/issues/10)). The loopback call arrives from
+  `127.0.0.1`, so per-IP rate limiters, IP allow/block lists and audit logs saw every MCP caller
+  as localhost, and limiters that exempt loopback let MCP callers bypass brute-force protection.
+  With `ForwardClientAddress = true`, McpIt appends the MCP request's
+  `Connection.RemoteIpAddress` to `X-Forwarded-For` (after any incoming chain) and passes
+  `X-Real-IP` through; `app.UseForwardedHeaders()` then restores the caller as `RemoteIpAddress`
+  (loopback is a trusted proxy by default). McpIt does not decide what to trust; that stays with
+  `ForwardedHeadersMiddleware`. Off by default; no `BaseAddress` required, since no credentials
+  are sent. `X-Forwarded-For`/`X-Real-IP` in `ForwardedHeaders` are not duplicated. The README's
+  Authentication section now documents the loopback client IP and `[AllowAnonymous]` tools.
+
+## [1.6.0] - 2026-12-04
+
+### Added
+
+- **`[McpToolBody(typeof(T))]` for actions that read `Request.Body` themselves**
+  ([#9](https://github.com/tmatiashvili/McpIt/issues/9)). An action with no `[FromBody]`
+  parameter that deserializes the body itself (common with `[RequestSizeLimit]`, content-type
+  checks or custom parsing) used to become a tool with an empty input schema, and every call sent
+  an empty body. Put `[McpToolBody(typeof(ImportRequest))]` next to `[McpTool]` (on an action, a
+  minimal-API handler method or an inline lambda) and the tool gets a `body` argument with
+  `ImportRequest`'s schema, sent as the JSON request body exactly like a `[FromBody]` parameter.
+  An optional `Description` describes the argument. The body argument is part of the
+  `McpItManifest` fingerprint, so it agrees with `tools/list`.
+- **`MCPGEN006` (warning)** when `[McpToolBody]` is combined with a request-body parameter; the
+  attribute is ignored, since a request carries only one body.
+- **`MCPGEN007` (info)** when a POST/PUT/PATCH tool sends no request body, pointing at
+  `[McpToolBody]` in case the action reads `Request.Body` itself. Info severity, so it does not
+  break builds with `TreatWarningsAsErrors`; many such endpoints legitimately take no body.
+### Fixed
+
+- **Derived tool names and titles no longer keep the `Async` suffix**
+  ([#8](https://github.com/tmatiashvili/McpIt/issues/8)). An action such as
+  `public async Task<IActionResult> GetCountriesAsync()` on a controller with
+  `[McpTool(NamePrefix = "catalogue_")]` was listed as `catalogue_getCountriesAsync` /
+  "Get Countries Async"; it is now `catalogue_getCountries` / "Get Countries", mirroring MVC's
+  `SuppressAsyncSuffixInActionNames`. Applies to controller actions and named minimal-API
+  handler methods.
+
+### Changed
+
+- A trailing `Async` is dropped from a **derived** tool name and title only when the method
+  returns `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`; a synchronous `ProcessAsync()` is
+  unchanged. An explicit `Name` or `Title` is used as written. If the stripped name would equal
+  another tool's name (e.g. `GetCountries()` next to `GetCountriesAsync()`), the stripped tool
+  keeps its `Async` suffix and title.
+- Affected tools are renamed in `tools/list`, the tool catalog and `McpItManifest.ToolNames`, so
+  `McpItManifest.AggregateHash` changes for them. Update clients that call these tools by name
+  and refresh any snapshot of the hash after upgrading.
+
+## [1.5.1] - 2026-12-03
+
+### Fixed
+
+- **MVC route tokens are now expanded** ([#7](https://github.com/tmatiashvili/McpIt/issues/7)).
+  A controller with `[Route("api/[controller]")]` (the default Web API template) generated tools
+  that looped back to `/api/%5Bcontroller%5D/...` and always got a 404. The generator now
+  replaces `[controller]` (class name without the `Controller` suffix, or Asp.Versioning's
+  `[ControllerName]`), `[action]` (`[ActionName]`, or the method name without the `Async`
+  suffix) and `[area]` (`[Area]`), case-insensitively, and unescapes `[[` / `]]`, in both the
+  loopback path and the `McpItManifest` route.
+- **`[Route]` on a base controller is now honoured.** `RouteAttribute` is inherited in MVC, so
+  a route declared on an `ApiControllerBase` now applies to derived controllers' tools.
+
+### Changed
+
+- `McpItManifest.AggregateHash` changes for tools on token-based routes, because the manifest
+  now records the real route (e.g. `api/Catalogue/...`) instead of `api/[controller]/...`.
+  Refresh any snapshot of the hash after upgrading.
+
+## [1.5.0] - 2026-10-03
 
 ### Added
 

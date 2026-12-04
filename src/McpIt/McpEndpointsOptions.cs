@@ -6,6 +6,29 @@ namespace McpIt;
 public sealed class McpEndpointsOptions
 {
     /// <summary>
+    /// Name of the <see cref="System.Net.Http.HttpClient"/> the loopback invoker is built from
+    /// (a typed client registered by <c>AddMcpEndpoints</c>). Configure it by name, for example
+    /// <c>services.AddHttpClient(McpEndpointsOptions.HttpClientName).AddStandardResilienceHandler()</c>,
+    /// or use the <c>AddMcpEndpoints(configure, configureHttpClient)</c> overload.
+    /// </summary>
+    public const string HttpClientName = nameof(IMcpEndpointInvoker);
+
+    /// <summary>
+    /// How long a loopback call may take before it fails. <c>null</c> (the default) keeps
+    /// <see cref="System.Net.Http.HttpClient.Timeout"/>'s 100 seconds. Must be positive or
+    /// <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>; <c>AddMcpEndpoints</c> throws
+    /// <see cref="ArgumentOutOfRangeException"/> otherwise.
+    /// <para>
+    /// A timeout reaches the agent as a tool error saying the endpoint did not answer in time and
+    /// may still complete. It does not stop the endpoint: a write (a booking, a payment) can commit
+    /// after the agent was told the call failed, and a retry can then repeat it. Give slow write
+    /// endpoints a timeout longer than they take, and make them idempotent where you can. The MCP
+    /// request's cancellation (<c>notifications/cancelled</c>) also cancels the loopback call.
+    /// </para>
+    /// </summary>
+    public TimeSpan? Timeout { get; set; }
+
+    /// <summary>
     /// Optional explicit base address for the loopback calls the generated tools make
     /// (e.g. <c>https://localhost:5001/</c>).
     /// <para>
@@ -74,19 +97,84 @@ public sealed class McpEndpointsOptions
     /// <summary>
     /// When <c>true</c>, a loopback call that returns a non-2xx status throws
     /// <see cref="McpEndpointInvocationException"/> (carrying the status code and response body)
-    /// instead of silently returning the error body as if it were a successful result.
+    /// instead of returning an error result.
     /// <para>
-    /// Default <c>false</c> to preserve pre-1.2.0 pass-through behavior. Turn on so an agent gets a
-    /// real error (e.g. a 401 from a protected endpoint) rather than an error page as the "result".
+    /// Default <c>false</c>. Generated tools already return a non-2xx answer as an error result
+    /// (<c>isError: true</c>) whose text follows <see cref="ErrorDetail"/>, so most apps do not need
+    /// this. Turn it on when server-side code (an MCP call filter, a custom tool calling
+    /// <see cref="IMcpEndpointInvoker.InvokeAsync(string, string, string?, string?, System.Threading.CancellationToken)"/>)
+    /// should see the failure as an exception. The exception is an
+    /// <see cref="ModelContextProtocol.McpException"/>, so the SDK passes its message (also following
+    /// <see cref="ErrorDetail"/>) to the agent as an error result.
     /// </para>
     /// </summary>
     public bool ThrowOnUnsuccessfulResponse { get; set; }
 
     /// <summary>
-    /// When set (typically <c>new JsonSerializerOptions { TypeInfoResolver = MyJsonContext.Default }</c>),
-    /// loopback request bodies are serialized through this options instance, making the body path
-    /// reflection-free and Native-AOT / trim safe. When <c>null</c> (the default), a reflection-based
-    /// serializer is used, which is zero-config but not AOT clean.
+    /// How much of a failed (non-2xx) answer the agent sees. Default
+    /// <see cref="McpErrorDetail.StatusAndBody"/>: <c>HTTP 400 Bad Request: {body}</c>, so the agent
+    /// can tell a 401 from a 404, read a validation message and fix its call. Use
+    /// <see cref="McpErrorDetail.Status"/> or <see cref="McpErrorDetail.None"/> when error bodies
+    /// can contain internals (stack traces, developer exception pages, SQL).
+    /// </summary>
+    public McpErrorDetail ErrorDetail { get; set; } = McpErrorDetail.StatusAndBody;
+
+    /// <summary>
+    /// Maximum number of characters of an error body shown to the agent with
+    /// <see cref="McpErrorDetail.StatusAndBody"/>; longer bodies are cut and marked as truncated.
+    /// Default 2000. A negative value means no limit.
+    /// </summary>
+    public int MaxErrorBodyLength { get; set; } = 2000;
+
+    /// <summary>
+    /// Largest binary answer, in bytes, a generated tool returns to the agent. Default 1 MiB
+    /// (1,048,576 bytes).
+    /// <para>
+    /// A successful answer whose <c>Content-Type</c> is not textual is returned as MCP content
+    /// instead of being decoded as text: <c>image/*</c> as an image block, <c>audio/*</c> as an audio
+    /// block, anything else (PDF, office formats, <c>application/octet-stream</c>) as an embedded
+    /// resource with a base64 blob and its MIME type. Base64 adds a third to the size and the result
+    /// lands in the model's context, so a larger body is replaced by a short text naming its type and
+    /// size. Set <c>0</c> to never return binary content, only that text.
+    /// </para>
+    /// </summary>
+    public int MaxBinaryBytes { get; set; } = 1024 * 1024;
+
+    /// <summary>
+    /// Largest total size, in bytes, of the files an agent uploads in one tool call (the decoded
+    /// <see cref="McpFileArgument.ContentBase64"/> of all file arguments). Default 10 MiB
+    /// (<see cref="McpFormBody.DefaultMaxUploadBytes"/>).
+    /// <para>
+    /// The size is computed from the base64 length before anything is decoded; a larger call fails
+    /// with a tool error and no request reaches the endpoint. The endpoint's own limits
+    /// (<c>FormOptions.MultipartBodyLengthLimit</c>, Kestrel's <c>MaxRequestBodySize</c>,
+    /// <c>[RequestSizeLimit]</c>) still apply to the loopback request, and the MCP request that carries
+    /// the base64 text is limited by the MCP endpoint's own request size limit. Must be positive;
+    /// <c>AddMcpEndpoints</c> throws <see cref="ArgumentOutOfRangeException"/> otherwise.
+    /// </para>
+    /// </summary>
+    public long MaxUploadBytes { get; set; } = McpFormBody.DefaultMaxUploadBytes;
+
+    /// <summary>
+    /// The JSON options loopback request bodies are serialized with. Set it to change property
+    /// naming or converters, or to make the body path reflection-free with a source-generated
+    /// context (typically
+    /// <c>new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = MyJsonContext.Default }</c>).
+    /// <para>
+    /// When <c>null</c> (the default), bodies are serialized reflectively with
+    /// <see cref="System.Text.Json.JsonSerializerDefaults.Web"/>: camelCase property names, the same
+    /// names the tool's input schema shows the agent. This is zero-config but not AOT clean. Options
+    /// you supply are used as they are, so start from <c>JsonSerializerDefaults.Web</c> to keep
+    /// camelCase; <c>new JsonSerializerOptions()</c> sends PascalCase names.
+    /// </para>
+    /// <para>
+    /// A <c>TypeInfoResolver</c> is optional. With one (a source-generated context), bodies are
+    /// serialized through <c>GetTypeInfo</c> without reflection. Without one, McpIt falls back to
+    /// reflection-based metadata (<c>DefaultJsonTypeInfoResolver</c>) with your settings, as
+    /// <c>JsonSerializer</c> does. In an app where reflection-based serialization is disabled
+    /// (Native AOT, <c>JsonSerializerIsReflectionEnabledByDefault=false</c>) the resolver is required,
+    /// and <c>AddMcpEndpoints</c> throws at startup when it is missing.
+    /// </para>
     /// </summary>
     /// <remarks>
     /// The request body is the only place McpIt serializes user data outbound. All other runtime paths

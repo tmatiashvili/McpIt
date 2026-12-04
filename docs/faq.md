@@ -153,7 +153,7 @@ Forwarding without a pinned `BaseAddress` throws at startup, because an auto-det
 
 ### My per-IP rate limits and IP rules see every agent as 127.0.0.1
 
-Tools call your endpoints over loopback, so the endpoint sees the app itself as the client. Set `o.ForwardClientAddress = true` (1.6.0+): McpIt appends the MCP caller's address to `X-Forwarded-For`, and `app.UseForwardedHeaders()` (with `ForwardedHeaders = ForwardedHeaders.XForwardedFor`; loopback is a known proxy by default) restores it as `RemoteIpAddress`. See the README's [Client IP section](../README.md#client-ip-rate-limits-and-ip-rules).
+Tools call your endpoints over loopback, so the endpoint sees the app itself as the client. Set `o.ForwardClientAddress = true` (1.6.1+): McpIt appends the MCP caller's address to `X-Forwarded-For`, and `app.UseForwardedHeaders()` (with `ForwardedHeaders = ForwardedHeaders.XForwardedFor`; loopback is a known proxy by default) restores it as `RemoteIpAddress`. See the README's [Client IP section](../README.md#client-ip-rate-limits-and-ip-rules).
 
 ### Can I require an OAuth scope per tool?
 

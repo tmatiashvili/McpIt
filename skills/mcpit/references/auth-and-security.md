@@ -26,7 +26,7 @@ builder.Services.AddMcpEndpoints(options =>
 
 The loopback request comes from `127.0.0.1`/`::1`, so per-IP rate limiters, IP allow/block lists
 and audit logs see every MCP caller as localhost (and limiters that exempt loopback stop
-throttling them). Turn on `ForwardClientAddress` (1.6.0+) and let the app trust loopback as a proxy:
+throttling them). Turn on `ForwardClientAddress` (1.6.1+) and let the app trust loopback as a proxy:
 
 ```csharp
 builder.Services.AddMcpEndpoints(o => o.ForwardClientAddress = true);

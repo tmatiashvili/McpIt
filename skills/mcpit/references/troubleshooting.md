@@ -52,7 +52,7 @@ set `BaseAddress` to the app's trusted URL.
 
 ## Rate limits, IP rules or logs see every MCP caller as 127.0.0.1
 
-The tool's loopback call comes from the app itself. Set `ForwardClientAddress = true` (1.6.0+)
+The tool's loopback call comes from the app itself. Set `ForwardClientAddress = true` (1.6.1+)
 and add `app.UseForwardedHeaders()` with `ForwardedHeaders = ForwardedHeaders.XForwardedFor`
 early in the pipeline. See [auth-and-security.md](auth-and-security.md).
 

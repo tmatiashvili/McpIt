@@ -627,7 +627,7 @@ builder.Services.AddMcpEndpoints(o => o.FileResolver = async (uri, context, ct) 
 - **Size.** Resolved content counts toward `MaxUploadBytes` with the base64 files of the same call. McpIt reads the stream at most one byte past what is left, then fails the call; a `Length` over the limit fails before anything is read. `context.MaxBytes` tells the resolver what is left. The content goes into the multipart part as is, without a base64 round trip.
 - **Name and type.** The agent's `fileName` and `contentType` win; the resolver's `FileName` and `ContentType` fill in when they are empty.
 - **Failures.** `null` means "not found or not allowed". An exception reaches the agent as "could not be read from its resourceUri", without its message (which may carry paths or hosts); throw `McpException` to give the agent a specific reason. Each file has `McpEndpointsOptions.FileResolveTimeout` (default 30 s) to be resolved and read; cancelling the MCP request cancels the resolver too. In every failure case the endpoint is not called.
-- **MCP resources of this server.** There is no built-in resolver for resources registered with the MCP server (`WithResources`): SDK 1.4.0 has no supported way to call the server's own `resources/read` handlers from a tool. Resolve such URIs in your `FileResolver` from the same store the resource handler reads.
+- **MCP resources of this server.** There is no built-in resolver for resources registered with the MCP server (`WithResources`): MCP C# SDK 2.4.1 has no supported way to call the server's own `resources/read` handlers from a tool. Resolve such URIs in your `FileResolver` from the same store the resource handler reads.
 
 ---
 

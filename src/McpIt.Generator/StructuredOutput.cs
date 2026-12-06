@@ -8,8 +8,8 @@ namespace McpIt.Generator;
 /// <summary>
 /// The success type of a tool's endpoint, emitted as the tool's MCP <c>outputSchema</c> (issue #22).
 /// <paramref name="TypeName"/> is the fully-qualified C# type for <c>typeof(...)</c>;
-/// <paramref name="IsArray"/> is true for a collection, which the MCP C# SDK lists wrapped as
-/// <c>{"result": [...]}</c> because MCP structured content must be an object.
+/// <paramref name="IsArray"/> is true for a collection, which is declared as
+/// <c>McpCollectionResult&lt;T&gt;</c> and so listed and returned as <c>{"result": [...]}</c>.
 /// </summary>
 public sealed record OutputSchemaInfo(string TypeName, bool IsArray);
 

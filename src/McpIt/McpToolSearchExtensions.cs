@@ -160,10 +160,10 @@ public static class McpToolSearchExtensions
     }
 
     internal const string StatelessDynamicMessage =
-        "McpIt: ToolSearchMode.Dynamic needs stateful MCP sessions, but the HTTP transport is configured " +
-        "with HttpServerTransportOptions.Stateless = true: a stateless server cannot keep a per-session " +
-        "tool list or send notifications/tools/list_changed. Use ToolSearchMode.SearchOnly, or turn off " +
-        "Stateless.";
+        "McpIt: ToolSearchMode.Dynamic needs stateful MCP sessions, but the HTTP transport is stateless " +
+        "(HttpServerTransportOptions.Stateless, true by default since MCP C# SDK 2.0): a stateless server " +
+        "cannot keep a per-session tool list or send notifications/tools/list_changed. Use " +
+        "ToolSearchMode.SearchOnly, or set WithHttpTransport(o => o.Stateless = false).";
 
     // Dynamic mode (#29): server wiring around the per-session tool sets.
     private static void AddDynamicSessionSupport(IServiceCollection services, McpToolSearchSessions sessions)

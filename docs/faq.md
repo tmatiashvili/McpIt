@@ -105,7 +105,7 @@ No. It is a library. Your ASP.NET Core app becomes the MCP server through Micros
 
 ### Do I still need the official MCP C# SDK?
 
-It is already there: `McpIt` depends on `ModelContextProtocol.AspNetCore` (1.4.0 at the time of McpIt 1.4.0) and brings it in transitively. Anything the SDK offers (hand-written `[McpServerTool]` classes, prompts, resources) can live in the same app next to the generated tools.
+It is already there: `McpIt` depends on `ModelContextProtocol.AspNetCore` (2.4.1 since McpIt 2.0.0) and brings it in transitively. Anything the SDK offers (hand-written `[McpServerTool]` classes, prompts, resources) can live in the same app next to the generated tools.
 
 ### What exactly does the source generator produce?
 

@@ -139,7 +139,7 @@ public class StructuredOutputEmitTests
             {{method}}
             """));
 
-        Assert.Contains($"UseStructuredContent = true, OutputSchemaType = typeof({type})", generated);
+        Assert.Contains($"UseStructuredContent = true, OutputSchemaType = typeof(global::McpIt.McpCollectionResult<{type}>)", generated);
         Assert.Contains(ArrayShape, generated);
     }
 

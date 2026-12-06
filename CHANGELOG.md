@@ -3,6 +3,26 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking: built on MCP C# SDK 2.4.1** (`ModelContextProtocol.AspNetCore`, was 1.4.0). McpIt brings
+  the SDK in transitively, so your app moves to SDK 2.x with it; read the SDK's 2.0 release notes for
+  changes to code you wrote against the SDK directly.
+- **Breaking: the HTTP transport is stateless by default in SDK 2.x** (protocol revision
+  `2026-07-28`, SEP-2567). `ToolSearchMode.Dynamic` needs sessions, so a server that used
+  `WithHttpTransport()` with Dynamic mode now fails at startup with McpIt's
+  `OptionsValidationException`. Set `WithHttpTransport(o => o.Stateless = false)`. The error message
+  now says so.
+- **A collection's output schema is declared as `McpCollectionResult<T>`, `{"result": [...]}`.**
+  SDK 2.x lists a collection's schema as a bare array to clients on protocol `2026-07-28` or later
+  (SEP-2106) and as an `anyOf` that no answer satisfies to older clients, while McpIt returns
+  `{"result": [...]}`. Naming the wrapper keeps the listed schema and `structuredContent` the same
+  object on every protocol version.
+- `call_tool` carries `InputResponses` and `RequestState` (multi-round-trip requests) through to the
+  target tool instead of the experimental `Task` field, which SDK 2.x removed.
+
 ## [1.9.0] - 2026-12-04
 
 ### Added

@@ -221,12 +221,12 @@ public class McpToolSearchDynamicModeTests
         var services = new ServiceCollection();
         services.AddMcpServer()
 #pragma warning disable MCPEXP002 // experimental SDK API, used here as an app would
-            .WithHttpTransport(o => o.RunSessionHandler = (_, server, _) =>
+            .WithHttpTransport(o => { o.Stateless = false; o.RunSessionHandler = (_, server, _) =>
             {
                 countDuringRun = sessions!.Count;
                 discoveredDuringRun = sessions.Discover(server.SessionId, ["getOrder"], AllRegistered);
                 return Task.CompletedTask;
-            })
+            }; })
 #pragma warning restore MCPEXP002
             .WithToolSearch(Catalog, o => o.Mode = ToolSearchMode.Dynamic);
         await using var p = services.BuildServiceProvider();

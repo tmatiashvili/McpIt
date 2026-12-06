@@ -27,10 +27,11 @@ public static class Emitter
         var methodBody = BuildMethodBody(model, routeBuild, queryBuild, bodyObjectBuild, bodyTypeBuild);
 
         // A typed result becomes the tool's outputSchema (issue #22). The SDK builds the schema from
-        // OutputSchemaType with the same serializer options as the input schema, and wraps a
-        // non-object (collection) schema as {"result": ...}; the invoker shapes structuredContent to match.
+        // OutputSchemaType with the same serializer options as the input schema. A collection is
+        // declared as McpCollectionResult<T>, {"result": [...]}, the object the invoker returns as
+        // structuredContent: SDK 2.x would otherwise list the bare array to 2026-07-28+ clients.
         var structuredOutput = model.OutputSchema is { } schema
-            ? $", UseStructuredContent = true, OutputSchemaType = typeof({schema.TypeName})"
+            ? $", UseStructuredContent = true, OutputSchemaType = typeof({(schema.IsArray ? $"global::McpIt.McpCollectionResult<{schema.TypeName}>" : schema.TypeName)})"
             : string.Empty;
 
         return $$"""

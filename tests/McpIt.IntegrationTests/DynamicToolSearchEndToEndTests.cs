@@ -41,7 +41,7 @@ public sealed class DynamicToolSearchEndToEndTests : IAsyncLifetime
         builder.Services.AddSingleton<McpServerTool>(new EchoTool("ping"));
 
         builder.Services.AddMcpServer()
-            .WithHttpTransport()   // stateful (the default)
+            .WithHttpTransport(o => o.Stateless = false)   // Dynamic needs sessions; SDK 2.x defaults to stateless
             .WithToolSearch(Catalog, o =>
             {
                 o.Mode = ToolSearchMode.Dynamic;

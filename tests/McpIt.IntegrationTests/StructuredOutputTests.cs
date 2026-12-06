@@ -111,6 +111,31 @@ public sealed class StructuredOutputTests : IAsyncLifetime
         Assert.Equal(2, items[1].GetProperty("id").GetInt32());
     }
 
+    // SDK 2.x lists a bare array schema to 2026-07-28+ clients (SEP-2106) and an object schema to
+    // older ones; McpCollectionResult<T> keeps the listed schema and the answer the same object on both.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("2025-11-25")]
+    [InlineData("2025-06-18")]
+    public async Task A_collection_schema_matches_the_answer_on_every_protocol_version(string? protocolVersion)
+    {
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(new Uri(_app!.Urls.First()), "/mcp"),
+            TransportMode = HttpTransportMode.StreamableHttp,
+        });
+        await using var client = await McpClient.CreateAsync(transport, new McpClientOptions { ProtocolVersion = protocolVersion });
+
+        var tool = Assert.Single(await client.ListToolsAsync(), t => t.Name == "structured_listOrders").ProtocolTool;
+        var schema = Assert.NotNull(tool.OutputSchema);
+        Assert.Equal("object", schema.GetProperty("type").GetString());
+        Assert.False(schema.TryGetProperty("anyOf", out _));
+        Assert.Contains("array", schema.GetProperty("properties").GetProperty("result").GetProperty("type").ToString());
+
+        var result = await client.CallToolAsync("structured_listOrders");
+        Assert.Equal(2, Assert.NotNull(result.StructuredContent).GetProperty("result").GetArrayLength());
+    }
+
     [Fact]
     public async Task ProducesResponseType_gives_an_untyped_action_an_output_schema()
     {

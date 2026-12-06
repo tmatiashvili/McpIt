@@ -500,7 +500,7 @@ Since MCP protocol 2025-06-18 a tool can declare an `outputSchema` and return `s
 | `IActionResult`, `ActionResult`, `IResult` with `[ProducesResponseType(typeof(T), 200)]`, `[ProducesResponseType<T>(201)]` or `[Produces(typeof(T))]` | `T` (the 200 entry, else the single 2xx type) |
 | `IActionResult` / `IResult` without those, `void`, `Task` | none |
 
-`T` must be an object (your class, record or struct) or a collection of anything (`List<T>`, `T[]`, `IEnumerable<T>`, ...). MCP structured content must be an object, so a collection is listed and returned as `{"result": [...]}`, the convention the MCP C# SDK uses. Strings, numbers, dates, `Guid`, `byte[]`, streams and file results, dictionaries, `object`, `JsonElement`, abstract types and types with `[JsonConverter]`/`[JsonPolymorphic]` get no output schema, because McpIt cannot promise their JSON is an object the schema describes.
+`T` must be an object (your class, record or struct) or a collection of anything (`List<T>`, `T[]`, `IEnumerable<T>`, ...). A collection is listed and returned as `{"result": [...]}` on every MCP protocol version, so the schema always matches the answer (SDK 2.x would otherwise list a bare array to clients on protocol 2026-07-28 or later). Strings, numbers, dates, `Guid`, `byte[]`, streams and file results, dictionaries, `object`, `JsonElement`, abstract types and types with `[JsonConverter]`/`[JsonPolymorphic]` get no output schema, because McpIt cannot promise their JSON is an object the schema describes.
 
 ```csharp
 /// <summary>Gets an order by id.</summary>
@@ -856,7 +856,7 @@ The generator writes it into `McpItToolCatalog` (`McpToolDescriptor.AlwaysListed
 
 ```csharp
 builder.Services.AddMcpServer()
-    .WithHttpTransport()                    // stateful sessions (the default); not Stateless = true
+    .WithHttpTransport(o => o.Stateless = false) // Dynamic needs sessions; SDK 2.x defaults to stateless
     .WithToolsFromAssembly()
     .WithToolSearch(McpItToolCatalog.Tools, o =>
     {
@@ -924,7 +924,7 @@ More questions (authentication, minimal APIs, output size, versioning): [docs/fa
 ## Compatibility
 
 - **Targets .NET 8, 9, and 10.** Builds with the .NET 8 SDK and newer (the source generator loads on the .NET 8/9/10 SDK build hosts).
-- **Built on the official MCP SDK.** McpIt layers on `ModelContextProtocol.AspNetCore` 1.4.0. It generates the tool classes; the official SDK serves them over the MCP transport you configure (`AddMcpServer().WithHttpTransport(...)`).
+- **Built on the official MCP SDK.** McpIt layers on `ModelContextProtocol.AspNetCore` 2.4.1. It generates the tool classes; the official SDK serves them over the MCP transport you configure (`AddMcpServer().WithHttpTransport(...)`).
 - **Native AOT.** The runtime library passes the trim and AOT analyzers; full Native-AOT publishing of generated tools is not supported yet. See [Native AOT](#native-aot).
 
 ---

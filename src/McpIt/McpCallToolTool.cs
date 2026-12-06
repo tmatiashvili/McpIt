@@ -141,10 +141,10 @@ public sealed class McpCallToolTool : McpServerTool
         {
             Name = name!,
             Arguments = targetArgs,
-            // Carried over so a task-augmented call_tool behaves like a task-augmented direct call.
-#pragma warning disable MCPEXP001 // experimental SDK API (tasks); copying it through is all we do
-            Task = original.Task,
-#pragma warning restore MCPEXP001
+            // Carried over so a call_tool retried after an input request (MRTR) behaves like a
+            // retried direct call.
+            InputResponses = original.InputResponses,
+            RequestState = original.RequestState,
             Meta = original.Meta,
         };
         request.MatchedPrimitive = target;

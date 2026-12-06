@@ -43,7 +43,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write   # create the GitHub release after the NuGet push
       id-token: write   # NuGet trusted publishing: lets the job request a GitHub OIDC token
     steps:
       - uses: actions/checkout@v4
@@ -81,3 +81,28 @@ jobs:
           dotnet nuget push "artifacts/*.nupkg"
           --api-key "$NUGET_API_KEY"
           --source https://api.nuget.org/v3/index.json
+
+      # The GitHub release mirrors the NuGet one: notes are this version's CHANGELOG.md section,
+      # title is the tag's annotation subject when it starts with the tag (e.g. "v1.9.0 — Per-tool
+      # safety hints"), otherwise the bare tag. Skipped if a release for the tag already exists.
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists, skipping."; exit 0
+          fi
+          awk -v v="$V" 'index($0, "## [" v "]") == 1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md \
+            | awk 'NF || s {s=1; print}' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no '## [$V]' section"; exit 1
+          fi
+          printf '\nSee `CHANGELOG.md` for full detail.\n' >> notes.md
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          TITLE=$GITHUB_REF_NAME
+          if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ]; then
+            SUBJECT=$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")
+            case "$SUBJECT" in "$GITHUB_REF_NAME "*) TITLE=$SUBJECT ;; esac
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$TITLE" --notes-file notes.md

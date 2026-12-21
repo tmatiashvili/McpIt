@@ -12,11 +12,13 @@
     <Project Path="src/McpIt.TokenReport.Tool/McpIt.TokenReport.Tool.csproj" />
     <Project Path="src/McpIt.TokenReport/McpIt.TokenReport.csproj" />
     <Project Path="src/McpIt/McpIt.csproj" />
+    <Project Path="src/McpIt.Tool/McpIt.Tool.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/McpIt.Generator.Tests/McpIt.Generator.Tests.csproj" />
     <Project Path="tests/McpIt.IntegrationTests/McpIt.IntegrationTests.csproj" />
     <Project Path="tests/McpIt.Runtime.Tests/McpIt.Runtime.Tests.csproj" />
     <Project Path="tests/McpIt.TokenReport.Tests/McpIt.TokenReport.Tests.csproj" />
+    <Project Path="tests/McpIt.Tool.Tests/McpIt.Tool.Tests.csproj" />
   </Folder>
 </Solution>

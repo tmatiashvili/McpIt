@@ -457,6 +457,34 @@ For other agents, copy the `skills/mcpit` folder into the agent's skills directo
 
 ---
 
+## Diagnose a project with `mcpit doctor`
+
+Run the diagnostic tool from a checkout with the .NET 10 SDK. It can inspect projects targeting .NET 8, 9 or 10.
+
+```bash
+dotnet run --project src/McpIt.Tool -- doctor samples/SampleApi
+```
+
+Once the `McpIt.Tool` package is released, install it with `dotnet tool install -g McpIt.Tool`. In a directory containing one C# project, run `mcpit doctor` or pass the project path explicitly.
+
+```bash
+mcpit doctor src/Orders/Orders.csproj
+mcpit doctor src/Orders --endpoint http://localhost:5199/mcp
+mcpit doctor src/Orders --strict --json > doctor.json
+```
+
+| Checks | What doctor inspects |
+| --- | --- |
+| MCPD0xx | McpIt references, the source generator analyzer, and XML documentation settings |
+| MCPD1xx | C# registration calls, HTTP transport, endpoint mapping and annotated handlers |
+| MCPD2xx | With `--endpoint`, live tool discovery, duplicate names, missing descriptions and search mode |
+
+Local checks read the project, nearest `Directory.Build.props`, existing restore metadata and C# syntax. They never build or run your project. Run `dotnet restore` first for a package-based app. Conditional compilation, custom imports, linked files and registration in other assemblies can make static findings inconclusive.
+
+The optional endpoint check uses Streamable HTTP with a 15-second timeout. It lists advertised tools without invoking them. Search mode may hide additional tools. Use an endpoint accessible without credentials.
+
+Exit code **0** means the checks passed, **1** means errors were found (or warnings with `--strict`), and **2** indicates invalid arguments or project selection. The JSON report includes findings with check codes, severity, messages and suggested fixes.
+
 ## Token report tool
 
 `mcp-token-report` is an offline analyzer that shows how many tokens your `tools/list` surface spends in the model's context. AI agents load every tool's name, description, and input schema before the user asks anything, so a large tool surface is a real, recurring context cost. The tool reads a running MCP server or a saved `tools/list` JSON file, reports per-tool and total token counts, and can gate a build with `--budget`. For reproducible offline checks, pass a complete saved inventory. Live checks connect to the server and follow all pages. Invalid or incomplete inventories fail the check.

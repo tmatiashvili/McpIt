@@ -23,6 +23,7 @@ jobs:
       - run: dotnet build McpIt.slnx -c Release --no-restore
       - run: dotnet test McpIt.slnx -c Release --no-build --verbosity normal
       - run: bash .github/token-report-smoke.sh
+      - run: bash .github/doctor-smoke.sh
 
   aot-smoke:
     # Full native AOT publish of benchmarks/McpIt.AotCheck; fails on any McpIt-origin
@@ -86,6 +87,7 @@ jobs:
         run: |
           dotnet pack src/McpIt.Abstractions     -c Release -o artifacts -p:Version=$V
           dotnet pack src/McpIt                   -c Release -o artifacts -p:Version=$V
+          dotnet pack src/McpIt.Tool             -c Release -o artifacts -p:Version=$V
           dotnet pack src/McpIt.TokenReport.Tool -c Release -o artifacts -p:Version=$V
 
       # Trusted publishing: exchanges the job's OIDC token for a short-lived (1 hour) NuGet

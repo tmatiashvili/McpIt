@@ -6,9 +6,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>mcpit</ToolCommandName>
-    <Description>Diagnose McpIt project setup, source generator registration and live MCP tool discovery with mcpit doctor.</Description>
+    <Description>Export and compare generated tool catalogs or diagnose McpIt project setup, source generator registration and live MCP tool discovery with mcpit doctor.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="McpIt.Tool.Tests" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../McpIt.TokenReport/McpIt.TokenReport.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.4.1" />
     <PackageReference Include="System.Text.Json" Version="10.0.16" />

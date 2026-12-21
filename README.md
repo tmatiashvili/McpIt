@@ -493,6 +493,24 @@ The page and browser client are embedded in McpIt. They use the same origin and 
 
 The playground is opt-in. Protect the MCP endpoint independently of the page. You can apply `.RequireAuthorization("operators")` to each mapping when that policy is configured. Calls without an explicit read-only hint and calls marked destructive require confirmation. Hints are advisory. Canceling or timing out after 30 seconds stops the browser from waiting, and the server may still finish the operation.
 
+## Export and compare the complete generated tool catalog
+
+Install `McpIt.Tool` with `dotnet tool install -g McpIt.Tool`. Run export on a **trusted project** with the .NET 10 SDK. Export builds the project and loads its assembly, so build targets and assembly initialization can run. It does not start the web host or call any tool.
+
+```bash
+mcpit catalog export --project samples/SampleApi --output tools.json
+mcpit catalog diff tools.baseline.json tools.json --fail-on-breaking-change --json
+mcp-token-report tools.json --baseline tools.baseline.json --markdown
+```
+
+Pass a project file or a directory with one project. Export defaults to the current directory and writes JSON to stdout when you omit `--output`. For multi-target projects it prefers net10.0, then the first declared framework.
+
+The versioned snapshot covers all generated tools in the project, including those hidden by SearchOnly and Dynamic discovery. Each entry includes its route, HTTP method, category, keywords, hints, declared pinning (`alwaysListed`), scope, SDK input schema, output schema when available, and estimated token cost. Older generators may mark a scope as unknown. Treat exports as internal API documentation because they can expose routes and authorization requirements.
+
+Runtime configuration, manually registered tools and session visibility are outside the generated catalog. Use a live snapshot to measure what a client actually sees. Catalog diff reports metadata changes separately. Its optional compatibility check covers tool names and schemas, so review scope and route changes separately. Exit codes are 0 for success, 1 for a failed compatibility check and 2 for invalid arguments or operational errors.
+
+---
+
 ## Diagnose a project with `mcpit doctor`
 
 Run the diagnostic tool from a checkout with the .NET 10 SDK. It can inspect projects targeting .NET 8, 9 or 10.
@@ -548,15 +566,18 @@ mcp-token-report tools.current.json --baseline tools.baseline.json \
   --budget 2000 --max-increase 50 --fail-on-schema-change --markdown
 ```
 
-The report shows each changed tool and the net change across the inventory. Omit the three checks to review changes without blocking CI. A failed check exits with code 1.
+The report shows each changed tool and the net change across the inventory. Omit the checks to review changes without blocking CI. A failed check exits with code 1.
 
 | Check | When it fails |
 | --- | --- |
 | `--budget 2000` | The current total exceeds 2,000 estimated tokens. |
 | `--max-increase 50` | The current total exceeds the baseline by more than 50 tokens. Savings on one tool can offset growth on another. |
 | `--fail-on-schema-change` | A tool was added or removed, or an input or output schema changed. Editing only a tool description passes this check. |
+| `--fail-on-breaking-change` | A tool disappears, inputs become more restrictive, or an output guarantee is lost. |
 
-Both relative checks require `--baseline`. The schema check detects structural differences, including compatible additions. Object key order and tool order are ignored. Array order is preserved. Token estimates cover tool names, descriptions and input schemas. Output schemas are tracked separately and can change without affecting the estimate.
+For example, `mcp-token-report tools.json --baseline baseline.json --fail-on-breaking-change --json` reports each potential break with a tool name, JSON Pointer and reason. Adding a tool or optional input passes. Removing an input, requiring a new one, narrowing accepted enum values or widening possible output types can fail. The detector checks nested properties, array items and common constraints. It does not resolve `$ref` or evaluate schema combinators. Changes to patterns and formats are treated conservatively. Use the stricter schema check to review every structural edit.
+
+All checks except `--budget` require `--baseline`. The schema check detects structural differences, including compatible additions. Object key order and tool order are ignored. Array order is preserved. Token estimates cover tool names, descriptions and input schemas. Output schemas are tracked separately and can change without affecting the estimate.
 
 Snapshots use versioned JSON with stable ordering. To review an update, use `--baseline tools.baseline.json --snapshot candidate.json`, inspect the diff, then replace the baseline after approval. The CLI writes the candidate only after all requested checks pass.
 

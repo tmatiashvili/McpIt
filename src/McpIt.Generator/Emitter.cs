@@ -25,6 +25,11 @@ public static class Emitter
         var idempotent = model.Idempotent ? "true" : "false";
         var openWorld = model.OpenWorld ? "true" : "false";
 
+        // Catalog export reads this constant without running the scope guard.
+        var scopeMetadata = model.RequiredScope is null
+            ? string.Empty
+            : $"internal const string RequiredScope = \"{Escape(model.RequiredScope)}\";\n    ";
+
         var methodBody = BuildMethodBody(model, routeBuild, queryBuild, bodyObjectBuild, bodyTypeBuild);
 
         // A typed result becomes the tool's outputSchema (issue #22). The SDK builds the schema from
@@ -47,7 +52,7 @@ public static class Emitter
             [global::ModelContextProtocol.Server.McpServerToolType]
             public static class {{model.GeneratedClassName}}
             {
-                [global::ModelContextProtocol.Server.McpServerTool(Name = "{{model.ToolName}}", Title = "{{title}}", ReadOnly = {{readOnly}}, Destructive = {{destructive}}, Idempotent = {{idempotent}}, OpenWorld = {{openWorld}}{{structuredOutput}})]
+                {{scopeMetadata}}[global::ModelContextProtocol.Server.McpServerTool(Name = "{{model.ToolName}}", Title = "{{title}}", ReadOnly = {{readOnly}}, Destructive = {{destructive}}, Idempotent = {{idempotent}}, OpenWorld = {{openWorld}}{{structuredOutput}})]
                 [global::System.ComponentModel.Description("{{description}}")]
                 {{methodBody}}{{FormEmitter.ModelClasses(model)}}
             }

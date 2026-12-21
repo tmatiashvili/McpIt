@@ -9,8 +9,16 @@ Usage: mcpit doctor [project.csproj | directory] [--endpoint URL] [--json] [--st
   --json          Print machine-readable findings and counts.
   --strict        Fail on warnings as well as errors.
 
+mcpit catalog export [--project path] [--output tools.json]
+  Build and load a trusted project. Write the generated catalog to stdout or a file.
+mcpit catalog diff baseline.json current.json [--json] [--fail-on-breaking-change]
+  Compare tool contracts and metadata. Use the flag to exit 1 on breaking changes.
+
 Exit codes: 0 passed, 1 diagnostics failed, 2 invalid arguments or project selection.
 """;
+
+if (args is ["catalog", .. var catalogArgs])
+    return await CatalogCommand.RunAsync(catalogArgs, Console.Out, Console.Error);
 
 if (args is [] or ["--help" or "-h"] or ["doctor", "--help" or "-h"])
 {

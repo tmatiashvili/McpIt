@@ -1,21 +1,25 @@
 using McpIt.TokenReport;
 
 const string usage = """
-mcp-token-report - offline MCP tools/list token-cost analyzer
+mcp-token-report - MCP tools/list token-cost analyzer
 
 Usage:
-  mcp-token-report <source> [--markdown] [--budget N]
+  mcp-token-report <source> [--markdown] [--budget N] [--snapshot FILE]
+                   [--baseline FILE [--max-increase N] [--fail-on-schema-change]]
 
-<source> is either:
-  - a path to a tools/list JSON file, or
-  - a URL to a running MCP server endpoint (e.g. http://localhost:5199/mcp),
-    which is queried with a tools/list request.
+<source> is a tools/list JSON file or a running MCP server URL (e.g. http://localhost:5199/mcp).
 
 Options:
-  --markdown      Render the report as Markdown instead of plain text.
-  --budget N      Fail (exit 1) when the total token cost exceeds N tokens.
+  --markdown               Render the report and comparison as Markdown.
+  --budget N               Fail when the current total exceeds N tokens.
+  --snapshot FILE          Save the current inventory after all checks pass.
+                           Use a different path from the source and baseline.
+  --baseline FILE          Compare against a saved inventory.
+  --max-increase N         Fail if total tokens increase by more than N (requires --baseline).
+  --fail-on-schema-change  Fail on schema changes (requires --baseline).
 
-Token counts are an OFFLINE heuristic estimate (no network for tokenizing, ~±20%).
+Limits are nonnegative integers. Errors and failed checks return exit code 1.
+Token counts are an offline heuristic estimate (no network for tokenizing, ~±20%).
 """;
 
 if (args.Length == 0 || args[0] is "-h" or "--help")
@@ -26,82 +30,159 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
 
 var source = args[0];
 var markdown = false;
-int? budget = null;
+var failOnSchemaChange = false;
+int? budget = null, maxIncrease = null;
+string? snapshot = null, baseline = null;
 
 for (var i = 1; i < args.Length; i++)
 {
-    switch (args[i])
+    var option = args[i];
+    switch (option)
     {
         case "--markdown":
             markdown = true;
             break;
+        case "--fail-on-schema-change":
+            failOnSchemaChange = true;
+            break;
+        case "--baseline":
+        case "--snapshot":
+            if (++i >= args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
+                return Error($"{option} requires a file path.");
+            if (option == "--baseline") baseline = args[i];
+            else snapshot = args[i];
+            break;
         case "--budget":
-            if (i + 1 >= args.Length || !int.TryParse(args[i + 1], out var b))
-            {
-                Console.Error.WriteLine("error: --budget requires an integer argument.");
-                return 1;
-            }
-            budget = b;
-            i++;
+        case "--max-increase":
+            if (++i >= args.Length || !int.TryParse(args[i], out var limit) || limit < 0)
+                return Error($"{option} requires a nonnegative integer.");
+            if (option == "--budget") budget = limit;
+            else maxIncrease = limit;
             break;
         default:
-            Console.Error.WriteLine($"error: unknown argument '{args[i]}'.");
-            Console.Error.WriteLine(usage);
-            return 1;
+            return Error($"unknown argument '{option}'.\n{usage}");
     }
 }
 
-IReadOnlyList<ToolDescriptor> tools;
+if (baseline is null && (maxIncrease.HasValue || failOnSchemaChange))
+    return Error("--max-increase and --fail-on-schema-change require --baseline FILE.");
+
 var isUrl = source.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
          || source.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
-if (isUrl)
+try
 {
-    try
+    if (snapshot is not null)
+    {
+        var output = CanonicalPath(snapshot);
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if ((!isUrl && output.Equals(CanonicalPath(source), comparison)) ||
+            (baseline is not null && output.Equals(CanonicalPath(baseline), comparison)))
+            return Error("snapshot must differ from the source and baseline.");
+    }
+
+    IReadOnlyList<ToolDescriptor> tools;
+    if (isUrl)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var http = new HttpClient();
         tools = await LiveInventory.ReadAsync(new Uri(source), http, timeout.Token);
     }
-    catch (Exception ex)
+    else
     {
-        Console.Error.WriteLine($"error: could not query MCP server '{source}': {ex.Message}");
-        return 1;
+        tools = ReadInventory(source);
     }
+
+    var tokenizer = new HeuristicTokenizer();
+    int currentTokens;
+
+    var failed = false;
+    if (baseline is not null)
+    {
+        var changes = ToolComparison.Compare(ReadInventory(baseline), tools, tokenizer);
+        currentTokens = changes.CurrentTokens;
+        Console.WriteLine(changes.Render(markdown));
+        if (maxIncrease is int allowed && changes.Delta > allowed)
+        {
+            Error($"token increase of {changes.Delta} exceeds the limit of {allowed}.");
+            failed = true;
+        }
+        if (failOnSchemaChange && changes.HasSchemaChanges)
+        {
+            Error("tool schema changes detected.");
+            failed = true;
+        }
+    }
+    else
+    {
+        // Use the same key order for absolute budgets with and without a baseline.
+        var report = TokenReporter.Analyze(tools.Select(t => t with
+        {
+            InputSchemaJson = ToolSnapshot.Canonicalize(t.InputSchemaJson)
+        }), tokenizer);
+        currentTokens = report.TotalTokens;
+        Console.WriteLine(markdown ? ReportRenderer.RenderMarkdown(report) : ReportRenderer.RenderText(report));
+    }
+
+    if (budget is int cap && currentTokens > cap)
+        return Error($"token budget exceeded: {currentTokens} tokens > budget of {budget} tokens.");
+    if (failed) return 1;
+
+    if (snapshot is not null)
+        WriteSnapshot(Path.GetFullPath(snapshot), ToolSnapshot.Serialize(tools));
+    return 0;
 }
-else
+catch (Exception ex)
 {
-    if (!File.Exists(source))
-    {
-        Console.Error.WriteLine($"error: file not found: {source}");
-        return 1;
-    }
-
-    try
-    {
-        tools = ToolListParser.Parse(File.ReadAllText(source));
-    }
-    catch (System.Text.Json.JsonException ex)
-    {
-        Console.Error.WriteLine($"error: invalid tools/list: {ex.Message}");
-        return 1;
-    }
-    catch (IOException ex)
-    {
-        Console.Error.WriteLine($"error: could not read file: {ex.Message}");
-        return 1;
-    }
+    return Error(ex.Message);
 }
 
-var report = TokenReporter.Analyze(tools, new HeuristicTokenizer());
-
-Console.WriteLine(markdown ? ReportRenderer.RenderMarkdown(report) : ReportRenderer.RenderText(report));
-
-if (TokenReporter.ExceedsBudget(report, budget))
+static int Error(string message)
 {
-    Console.Error.WriteLine(
-        $"error: token budget exceeded: {report.TotalTokens} tokens > budget of {budget} tokens.");
+    Console.Error.WriteLine($"error: {message}");
     return 1;
 }
 
-return 0;
+static IReadOnlyList<ToolDescriptor> ReadInventory(string path)
+{
+    try
+    {
+        return ToolListParser.Parse(File.ReadAllText(path));
+    }
+    catch (System.Text.Json.JsonException ex)
+    {
+        throw new InvalidDataException($"invalid tools/list in '{path}': {ex.Message}", ex);
+    }
+}
+
+// Resolve directory aliases as well as the file itself before comparing input and output paths.
+static string CanonicalPath(string path)
+{
+    var full = Path.GetFullPath(path);
+    var current = Path.GetPathRoot(full)!;
+    foreach (var part in full[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+    {
+        current = Path.Combine(current, part);
+        FileSystemInfo entry = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+        if (entry.LinkTarget is not null)
+            current = entry.ResolveLinkTarget(true)!.FullName;
+    }
+    return current;
+}
+
+static void WriteSnapshot(string path, string json)
+{
+    var temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+    var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+    try
+    {
+        using (stream)
+        using (var writer = new StreamWriter(stream))
+            writer.Write(json);
+        File.Move(temporary, path, overwrite: true);
+    }
+    finally
+    {
+        File.Delete(temporary);
+    }
+}

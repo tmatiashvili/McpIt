@@ -22,6 +22,7 @@ jobs:
       - run: dotnet restore McpIt.slnx
       - run: dotnet build McpIt.slnx -c Release --no-restore
       - run: dotnet test McpIt.slnx -c Release --no-build --verbosity normal
+      - run: bash .github/token-report-smoke.sh
 
   aot-smoke:
     # Full native AOT publish of benchmarks/McpIt.AotCheck; fails on any McpIt-origin

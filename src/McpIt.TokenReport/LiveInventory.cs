@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ModelContextProtocol.Client;
 
 namespace McpIt.TokenReport;
@@ -14,6 +15,9 @@ public static class LiveInventory
         // The SDK's high-level overload follows nextCursor automatically.
         var tools = await client.ListToolsAsync(cancellationToken: cancellationToken);
         return tools.Select(t => new ToolDescriptor(t.ProtocolTool.Name, t.ProtocolTool.Description,
-            System.Text.Json.JsonSerializer.Serialize(t.ProtocolTool.InputSchema))).ToArray();
+            JsonSerializer.Serialize(t.ProtocolTool.InputSchema))
+        {
+            OutputSchemaJson = t.ProtocolTool.OutputSchema is { } output ? JsonSerializer.Serialize(output) : null
+        }).ToArray();
     }
 }

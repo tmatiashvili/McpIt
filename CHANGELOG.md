@@ -3,6 +3,13 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Save versioned tool inventories with `mcp-token-report --snapshot` and compare input schemas, output schemas, descriptions and estimated token costs with `--baseline`.
+- Use `--max-increase` and `--fail-on-schema-change` to enforce token growth and contract checks in CI.
+
 ## [2.0.1] - 2026-12-21
 
 ### Fixed

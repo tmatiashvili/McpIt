@@ -128,6 +128,29 @@ public class ActivityTracingTests : IDisposable
     }
 
     [Fact]
+    public async Task Path_can_be_omitted_without_losing_trace_correlation()
+    {
+        using var parent = new Activity("test-parent").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using var http = new HttpClient(new CapturingHandler());
+        var invoker = new HttpClientMcpEndpointInvoker(http, new HttpContextAccessor(),
+            new McpEndpointsOptions { BaseAddress = new Uri("http://localhost/"), IncludeTracePath = false });
+        await invoker.InvokeAsync("GET", "private/123", null, null, CancellationToken.None);
+        var child = Assert.Single(_captured, a => a.ParentSpanId == parent.SpanId);
+        Assert.Equal(parent.TraceId, child.TraceId);
+        Assert.Null(child.GetTagItem("url.path"));
+        Assert.Equal(200, child.GetTagItem("http.response.status_code"));
+    }
+
+    [Fact]
+    public async Task Inline_query_and_fragment_are_excluded_from_path()
+    {
+        using var http = new HttpClient(new CapturingHandler());
+        var invoker = WithExplicitBase(http, "http://localhost/");
+        await invoker.InvokeAsync("GET", "inline-trace?token=secret#fragment", null, null, CancellationToken.None);
+        Assert.Equal("/inline-trace", FindByPath("inline-trace")?.GetTagItem("url.path"));
+    }
+
+    [Fact]
     public async Task Activity_carries_response_status_code_tag()
     {
         var handler = new CapturingHandler { StatusCode = HttpStatusCode.OK };

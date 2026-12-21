@@ -33,7 +33,7 @@ public sealed class McpToolSearchTool : McpServerTool
 
     private readonly McpToolIndex _index;
     private readonly int _maxResults;
-    private readonly bool _searchOnly;
+    private readonly ToolSearchMode _mode;
     private readonly McpToolSearchSessions? _sessions;
 
     /// <summary>Creates the meta-tool over a prebuilt index.</summary>
@@ -67,7 +67,7 @@ public sealed class McpToolSearchTool : McpServerTool
 
         _index = index;
         _maxResults = options.MaxResults;
-        _searchOnly = options.Mode is ToolSearchMode.SearchOnly or ToolSearchMode.Dynamic;
+        _mode = options.Mode;
         _sessions = options.Mode == ToolSearchMode.Dynamic ? sessions : null;
 
         ProtocolTool = new Tool
@@ -100,38 +100,57 @@ public sealed class McpToolSearchTool : McpServerTool
     public override async ValueTask<CallToolResult> InvokeAsync(
         RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        var args = request.Params?.Arguments;
-
-        string? query = null;
-        if (args is not null && args.TryGetValue("query", out var q) && q.ValueKind == JsonValueKind.String)
-            query = q.GetString();
-
-        if (string.IsNullOrWhiteSpace(query))
-            return Text(
-                "Missing required argument 'query': describe the task in plain words, e.g. \"cancel an order\".",
-                isError: true);
-
-        int? limit = null;
-        if (args!.TryGetValue("limit", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var parsed))
-            limit = parsed;
-
-        // Search-only mode: the agent has not seen the tools in tools/list, so each result
-        // carries the registered tool's inputSchema.
-        var registered = _searchOnly ? request.Server?.ServerOptions.ToolCollection : null;
-        var json = Search(query, limit, registered, out var found);
-
-        // Dynamic mode: the found tools join this session's tools/list. Only hidden catalog tools
-        // that are registered on the server can join. The notification goes out through the
-        // request's server, which is bound to this request's transport, ahead of the result.
-        if (_sessions is not null && registered is not null && request.Server is { } server &&
-            _sessions.Discover(server.SessionId, found, name => registered.TryGetPrimitive(name, out _)))
+        var telemetry = new SearchTelemetry(_mode);
+        var outcome = "error";
+        var count = 0;
+        try
         {
-            await server.SendNotificationAsync(NotificationMethods.ToolListChangedNotification, cancellationToken)
-                .ConfigureAwait(false);
-        }
+            ArgumentNullException.ThrowIfNull(request);
+            var args = request.Params?.Arguments;
 
-        return Text(json, isError: false);
+            string? query = null;
+            if (args is not null && args.TryGetValue("query", out var q) && q.ValueKind == JsonValueKind.String)
+                query = q.GetString();
+
+            if (string.IsNullOrWhiteSpace(query))
+                return Text(
+                    "Missing required argument 'query': describe the task in plain words, e.g. \"cancel an order\".",
+                    isError: true);
+
+            int? limit = null;
+            if (args!.TryGetValue("limit", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var parsed))
+                limit = parsed;
+
+            // Search-only mode: the agent has not seen the tools in tools/list, so each result
+            // carries the registered tool's inputSchema.
+            var registered = _mode is ToolSearchMode.SearchOnly or ToolSearchMode.Dynamic
+                ? request.Server?.ServerOptions.ToolCollection : null;
+            var json = Search(query, limit, registered, out var found);
+
+            // Dynamic mode: the found tools join this session's tools/list. Only hidden catalog tools
+            // that are registered on the server can join. The notification goes out through the
+            // request's server, which is bound to this request's transport, ahead of the result.
+            if (_sessions is not null && registered is not null && request.Server is { } server &&
+                _sessions.Discover(server.SessionId, found, name => registered.TryGetPrimitive(name, out _)))
+            {
+                await server.SendNotificationAsync(NotificationMethods.ToolListChangedNotification, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            var result = Text(json, isError: false);
+            count = found.Count;
+            outcome = "success";
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "canceled";
+            throw;
+        }
+        finally
+        {
+            telemetry.Finish(outcome, count);
+        }
     }
 
     /// <summary>
@@ -156,8 +175,28 @@ public sealed class McpToolSearchTool : McpServerTool
     /// <param name="limit">Number of results; clamped to 1..<see cref="McpToolSearchOptions.MaxResults"/>.
     /// Null uses <see cref="McpToolSearchOptions.MaxResults"/>.</param>
     /// <param name="tools">The tools registered on the server, or null to leave schemas out.</param>
-    public string Search(string query, int? limit, McpServerPrimitiveCollection<McpServerTool>? tools) =>
-        Search(query, limit, tools, out _);
+    public string Search(string query, int? limit, McpServerPrimitiveCollection<McpServerTool>? tools)
+    {
+        var telemetry = new SearchTelemetry(_mode);
+        var outcome = "error";
+        var count = 0;
+        try
+        {
+            var json = Search(query, limit, tools, out var found);
+            count = found.Count;
+            outcome = "success";
+            return json;
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "canceled";
+            throw;
+        }
+        finally
+        {
+            telemetry.Finish(outcome, count);
+        }
+    }
 
     private string Search(
         string query, int? limit, McpServerPrimitiveCollection<McpServerTool>? tools, out IReadOnlyList<string> found)

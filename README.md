@@ -183,7 +183,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 - **Per-parameter descriptions.** XML `<param name="x">...</param>` doc comments on a `[McpTool]` action are emitted as `[Description]` on the generated tool's input parameters and surfaced in the MCP `inputSchema`, so agents see them alongside the type.
 - **Validation-constraint schema.** DataAnnotations on action or handler parameters (`[Range]`, `[StringLength]`, `[MinLength]`, `[MaxLength]`, `[RegularExpression]`, `[Required]`) are copied onto the generated tool's input parameters. The MCP SDK surfaces them as JSON Schema constraints (`minimum`, `maximum`, `minLength`, `maxLength`, `pattern`). No extra configuration is needed. See [Validation-constraint schema](#validation-constraint-schema).
 - **Tool `Title`.** `[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may show in their UI instead of the raw tool name. Without it, McpIt derives a title from the method name, minus a trailing `Async` on `Task`/`ValueTask`-returning methods (inline-lambda tools get an empty title).
-- **OpenTelemetry spans.** McpIt emits spans from an `ActivitySource` named `"McpIt"` around every loopback call. Wire any OTel exporter with `.AddSource("McpIt")`; no extra packages needed.
+- **[OpenTelemetry](#opentelemetry).** Trace loopback calls and tool searches, measure durations, and track outcomes and match counts.
 - **Source-generated body serialization.** Provide a `JsonSerializerContext` via `AddMcpEndpoints(o => o.SerializerOptions = ...)` to serialize request bodies without reflection at runtime. Omitting it falls back to reflective serialization. See [Native AOT](#native-aot) for what is and is not AOT-safe.
 - **Token-cost report.** The `mcp-token-report` tool measures what your tool list costs the model and can [compare schemas and token budgets](#tool-schema-snapshots-and-token-budgets) against a saved baseline.
 
@@ -786,18 +786,35 @@ Attribute-to-schema mapping:
 
 ## OpenTelemetry
 
-McpIt emits spans from an `ActivitySource` named `"McpIt"` around every loopback call. The span name is `"mcpit.endpoint.invoke"`. Three semantic-convention tags are attached: `http.request.method`, `url.path` (path only, no query string), and `http.response.status_code`. When `ThrowOnUnsuccessfulResponse` is enabled, a non-2xx response also sets the span status to `Error`.
-
-Wire any OpenTelemetry exporter that subscribes to the `"McpIt"` source:
+McpIt exposes a .NET `ActivitySource` and `Meter`, both named `McpIt`. The runtime has no OpenTelemetry SDK dependency. Subscribe to either signal or both from your host. For a local console exporter, add `OpenTelemetry.Extensions.Hosting` and `OpenTelemetry.Exporter.Console` to the host project.
 
 ```csharp
-// Add the OpenTelemetry.Extensions.Hosting package and any exporter of your choice,
-// then subscribe to the "McpIt" ActivitySource:
-// builder.Services.AddOpenTelemetry()
-//     .WithTracing(t => t.AddSource("McpIt"));
+using McpIt;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
+
+// Before builder.Build()
+builder.Services.AddOpenTelemetry()
+    .WithTracing(t => t.AddSource(McpItTelemetry.SourceName).AddConsoleExporter())
+    .WithMetrics(m => m.AddMeter(McpItTelemetry.MeterName).AddConsoleExporter());
 ```
 
-No McpIt-specific packages are required. The `ActivitySource` is always present and is a no-op when no listener is attached, so there is no overhead in apps that do not use OpenTelemetry.
+If your app already uses OpenTelemetry, add the source and meter to its existing providers. They use your configured sampling and export policies. For a runnable example, [SampleApi](samples/SampleApi/README.md) enables console output and samples every McpIt span when `McpItTelemetry__Console=true`.
+
+| Operation | Span | Metrics |
+| --- | --- | --- |
+| Loopback HTTP dispatch | `mcpit.endpoint.invoke` | `mcpit.endpoint.calls` counter and `mcpit.endpoint.duration` histogram in seconds |
+| Tool search | `mcpit.search` | `mcpit.search.calls` counter, `mcpit.search.duration` histogram in seconds and `mcpit.search.matches` histogram of results per successful search |
+
+Both signals include `mcpit.outcome` with values `success`, `canceled` or `error`. Endpoint calls also distinguish `timeout` and `http_error` (non-2xx responses). Endpoint measurements cover HTTP dispatch and response reading. They exclude tool requests rejected before dispatch. The HTTP method and response status, when available, appear as `http.request.method` and `http.response.status_code`. Metrics group custom verbs under `_OTHER`. Search uses `mcpit.search.mode` with values `list_all`, `search_only` or `dynamic`.
+
+McpIt omits search text, headers and bodies from its telemetry. Metrics also omit paths and tool names. Endpoint spans retain `url.path` by default, excluding query strings and fragments. If route values contain sensitive identifiers, set `IncludeTracePath = false` in your existing registration.
+
+```csharp
+builder.Services.AddMcpEndpoints(o => o.IncludeTracePath = false);
+```
+
+This setting applies only to McpIt spans. Configure ASP.NET Core and HTTP client instrumentation separately.
 
 ---
 

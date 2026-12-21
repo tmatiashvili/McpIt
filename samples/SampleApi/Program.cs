@@ -1,3 +1,5 @@
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 using McpIt;
 using System.ComponentModel;
 using System.Text.Json.Serialization;
@@ -31,16 +33,13 @@ builder.Services.AddMcpEndpoints(o =>
     };
 });
 
-// OpenTelemetry: McpIt emits spans from an ActivitySource named "McpIt" around every
-// loopback call (span name "mcpit.endpoint.invoke"). Wire any OTel exporter you already
-// use by subscribing to the "McpIt" source:
-//
-// builder.Services.AddOpenTelemetry()
-//     .WithTracing(t => t.AddSource("McpIt"));
-//
-// Tags on each span: http.request.method, url.path, http.response.status_code.
-// No McpIt-specific packages are needed; the ActivitySource is always present and is a
-// no-op when no listener is attached.
+// Set McpItTelemetry__Console=true to export McpIt spans and metrics locally.
+if (builder.Configuration.GetValue<bool>("McpItTelemetry:Console"))
+{
+    builder.Services.AddOpenTelemetry()
+        .WithTracing(t => t.SetSampler(new AlwaysOnSampler()).AddSource(McpItTelemetry.SourceName).AddConsoleExporter())
+        .WithMetrics(m => m.AddMeter(McpItTelemetry.MeterName).AddConsoleExporter());
+}
 
 var app = builder.Build();
 

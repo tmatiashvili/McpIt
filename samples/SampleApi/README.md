@@ -70,3 +70,13 @@ dotnet run --project src/McpIt.TokenReport.Tool -- http://localhost:5000/mcp
 It fetches `tools/list` from the running server and prints a per-tool and total token
 estimate. Add `--markdown` for a table, or `--budget 500` to make it exit non-zero when the
 total exceeds your budget (handy in CI to catch tool descriptions that have grown too large).
+
+## Inspect OpenTelemetry output
+
+Enable the sample's console exporter for a local session.
+
+```bash
+dotnet run --project samples/SampleApi --framework net10.0 -- --environment Development --McpItTelemetry:Console=true
+```
+
+Open `/mcp/playground`, run `getOrder` with ID 1, then run `search_tools` with query `order`. The console prints spans for each operation. Metric summaries appear periodically and when you stop the host. The sample uses an always-on sampler only when you enable this exporter.

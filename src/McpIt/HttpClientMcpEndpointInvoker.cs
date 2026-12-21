@@ -399,43 +399,77 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         {
             activity.SetTag("http.request.method", httpMethod);
             // Include only the path (not query string or base URL) to avoid exposing secrets.
-            activity.SetTag("url.path", "/" + path);
+            if (_options.IncludeTracePath)
+            {
+                var end = path.AsSpan().IndexOfAny('?', '#');
+                activity.SetTag("url.path", "/" + (end < 0 ? path : path[..end]));
+            }
         }
 
-        using var request = new HttpRequestMessage(new HttpMethod(httpMethod), url);
-        request.Content = createContent();
-
-        ForwardHeaders(request);
-
-        // The tool's own limit (#27): a linked token, so the MCP request's cancellation still flows
-        // through and the HttpClient timeout stays the upper bound.
-        using var toolCts = LoopbackTimeout.Start(toolLimit, cancellationToken);
-
-        // ResponseHeadersRead ends HttpClient's timer at the headers. Carry the same
-        // deadline through body reads, including responses without Content-Length.
-        using var clientCts = toolResult && _http.Timeout != Timeout.InfiniteTimeSpan
-            ? LoopbackTimeout.Start(_http.Timeout, toolCts?.Token ?? cancellationToken)
-            : null;
-        var token = clientCts?.Token ?? toolCts?.Token ?? cancellationToken;
+        var started = EndpointMetrics.Start();
+        var outcome = "error";
+        int? status = null;
+        CancellationTokenSource? toolCts = null;
         try
         {
+            using var request = new HttpRequestMessage(new HttpMethod(httpMethod), url);
+            request.Content = createContent();
+
+            ForwardHeaders(request);
+
+            // The tool's own limit (#27): a linked token, so the MCP request's cancellation still flows
+            // through and the HttpClient timeout stays the upper bound.
+            toolCts = LoopbackTimeout.Start(toolLimit, cancellationToken);
+
+            // ResponseHeadersRead ends HttpClient's timer at the headers. Carry the same
+            // deadline through body reads, including responses without Content-Length.
+            using var clientCts = toolResult && _http.Timeout != Timeout.InfiniteTimeSpan
+                ? LoopbackTimeout.Start(_http.Timeout, toolCts?.Token ?? cancellationToken)
+                : null;
+            var token = clientCts?.Token ?? toolCts?.Token ?? cancellationToken;
             using var response = await _http.SendAsync(request,
                 toolResult ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
                 token).ConfigureAwait(false);
-            return await ReadResponseAsync(response, httpMethod, path, url, activity, alwaysText, toolResult, token)
+            status = (int)response.StatusCode;
+            var result = await ReadResponseAsync(response, httpMethod, path, url, activity, alwaysText, toolResult, token)
                 .ConfigureAwait(false);
+            outcome = response.IsSuccessStatusCode ? "success" : "http_error";
+            return result;
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             // Not the caller's cancellation, so the tool's limit or HttpClient.Timeout elapsed. Without
             // this the agent sees only "An error occurred invoking"; McpException's message is passed
             // to the client.
-            activity?.SetStatus(ActivityStatusCode.Error, "timeout");
+            outcome = "timeout";
+            activity?.SetStatus(ActivityStatusCode.Error, outcome);
             throw new McpException(
                 toolCts is { IsCancellationRequested: true }
                     ? LoopbackTimeout.ToolLimitMessage(httpMethod, path, toolLimit!.Value)
                     : LoopbackTimeout.ClientLimitMessage(httpMethod, path, _http.Timeout, toolLimit),
                 ex);
+        }
+        catch (OperationCanceledException)
+        {
+            // Caller cancellation is not a failure of the endpoint.
+            outcome = "canceled";
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (status is null && ex is HttpRequestException { StatusCode: { } code })
+            {
+                status = (int)code;
+                activity?.SetTag("http.response.status_code", status.Value);
+            }
+            activity?.SetStatus(ActivityStatusCode.Error, "error");
+            throw;
+        }
+        finally
+        {
+            toolCts?.Dispose();
+            activity?.SetTag("mcpit.outcome", outcome);
+            EndpointMetrics.Record(started, httpMethod, status, outcome);
         }
     }
 

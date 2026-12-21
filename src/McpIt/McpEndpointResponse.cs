@@ -9,6 +9,10 @@ namespace McpIt;
 /// </summary>
 public sealed class McpEndpointResponse
 {
+    // Used only for generated tool calls. Public SendAsync always returns the full body.
+    internal long? OmittedBinarySize { get; init; }
+    internal bool Truncated { get; init; }
+
     /// <summary>The HTTP method of the call, for example <c>GET</c>.</summary>
     public string HttpMethod { get; init; } = "GET";
 

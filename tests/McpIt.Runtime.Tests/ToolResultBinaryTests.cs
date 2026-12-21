@@ -21,6 +21,43 @@ public class ToolResultBinaryTests
         return new StubHandler { StatusCode = status, Content = content };
     }
 
+    private sealed class UnseekableBody(byte[] data) : System.IO.MemoryStream(data)
+    {
+        public override bool CanSeek => false;
+        public long BytesRead { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var count = await base.ReadAsync(buffer, cancellationToken);
+            BytesRead += count;
+            return count;
+        }
+    }
+
+    [Fact]
+    public async Task Unknown_size_binary_stops_at_the_first_byte_over_the_limit()
+    {
+        var stream = new UnseekableBody(Png);
+        var content = new StreamContent(stream);
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("image/png");
+        var result = await Call(Invoker(new StubHandler { Content = content },
+            new McpEndpointsOptions { MaxBinaryBytes = 4 }));
+        Assert.Equal(5L, stream.BytesRead);
+        Assert.Contains("at least 5 B", TextOf(result));
+    }
+
+    [Fact]
+    public async Task Large_error_reads_a_bounded_prefix_and_displays_only_the_configured_length()
+    {
+        var stream = new UnseekableBody(Encoding.UTF8.GetBytes(new string('x', 200000)));
+        var content = new StreamContent(stream);
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("text/plain");
+        var result = await Call(Invoker(new StubHandler { Content = content, StatusCode = HttpStatusCode.BadRequest },
+            new McpEndpointsOptions { MaxErrorBodyLength = 4, ErrorDetail = McpErrorDetail.StatusAndBody }));
+        Assert.True(stream.BytesRead < 200000);
+        Assert.Equal("HTTP 400 Bad Request: xxxx... (truncated)", TextOf(result));
+    }
+
     [Fact]
     public async Task An_image_answer_becomes_an_image_block_with_the_exact_bytes()
     {

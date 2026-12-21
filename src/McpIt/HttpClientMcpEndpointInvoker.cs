@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -91,10 +92,10 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         object? body,
         Type? bodyType,
         TimeSpan? toolLimit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool toolResult = false)
         => body is McpFormBody form
-            ? SendFormAsync(httpMethod, relativePath, queryString, form, alwaysText: false, toolLimit, cancellationToken)
-            : SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(SerializeBody(body, bodyType)), alwaysText: false, toolLimit, cancellationToken);
+            ? SendFormAsync(httpMethod, relativePath, queryString, form, alwaysText: false, toolLimit, cancellationToken, toolResult)
+            : SendCoreAsync(httpMethod, relativePath, queryString, JsonContent(SerializeBody(body, bodyType)), alwaysText: false, toolLimit, cancellationToken, toolResult);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -130,7 +131,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         CancellationToken cancellationToken = default)
     {
         var response = await SendBodyAsync(httpMethod, relativePath, queryString, body, bodyType,
-                LoopbackTimeout.Of(output), cancellationToken)
+                LoopbackTimeout.Of(output), cancellationToken, toolResult: true)
             .ConfigureAwait(false);
         ThrowIfConfigured(response);
         return McpToolResults.Create(response, output, _options);
@@ -190,11 +191,11 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
     // reason) and nothing is sent.
     private async Task<McpEndpointResponse> SendFormAsync(
         string httpMethod, string relativePath, string? queryString, McpFormBody form, bool alwaysText,
-        TimeSpan? toolLimit, CancellationToken cancellationToken)
+        TimeSpan? toolLimit, CancellationToken cancellationToken, bool toolResult = false)
     {
         using var content = await form.ToMultipartContentAsync(_options, _httpContextAccessor.HttpContext, cancellationToken)
             .ConfigureAwait(false);
-        return await SendCoreAsync(httpMethod, relativePath, queryString, () => content, alwaysText, toolLimit, cancellationToken)
+        return await SendCoreAsync(httpMethod, relativePath, queryString, () => content, alwaysText, toolLimit, cancellationToken, toolResult)
             .ConfigureAwait(false);
     }
 
@@ -381,7 +382,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         Func<HttpContent?> createContent,
         bool alwaysText,
         TimeSpan? toolLimit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool toolResult = false)
     {
         var baseUrl = ResolveBaseUrl();
         var path = relativePath.TrimStart('/');
@@ -410,10 +411,19 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         // through and the HttpClient timeout stays the upper bound.
         using var toolCts = LoopbackTimeout.Start(toolLimit, cancellationToken);
 
-        HttpResponseMessage response;
+        // ResponseHeadersRead ends HttpClient's timer at the headers. Carry the same
+        // deadline through body reads, including responses without Content-Length.
+        using var clientCts = toolResult && _http.Timeout != Timeout.InfiniteTimeSpan
+            ? LoopbackTimeout.Start(_http.Timeout, toolCts?.Token ?? cancellationToken)
+            : null;
+        var token = clientCts?.Token ?? toolCts?.Token ?? cancellationToken;
         try
         {
-            response = await _http.SendAsync(request, toolCts?.Token ?? cancellationToken).ConfigureAwait(false);
+            using var response = await _http.SendAsync(request,
+                toolResult ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
+                token).ConfigureAwait(false);
+            return await ReadResponseAsync(response, httpMethod, path, url, activity, alwaysText, toolResult, token)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -427,8 +437,12 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
                     : LoopbackTimeout.ClientLimitMessage(httpMethod, path, _http.Timeout, toolLimit),
                 ex);
         }
+    }
 
-        using var _ = response;
+    private async Task<McpEndpointResponse> ReadResponseAsync(HttpResponseMessage response,
+        string httpMethod, string path, string url, Activity? activity, bool alwaysText,
+        bool toolResult, CancellationToken cancellationToken)
+    {
         var statusCode = (int)response.StatusCode;
         activity?.SetTag("http.response.status_code", statusCode);
         // Status Error when the call fails the tool (an error result or the configured exception);
@@ -439,10 +453,65 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         var mediaType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
         string? text = null;
         ReadOnlyMemory<byte> bytes = default;
-        if (alwaysText || McpEndpointResponse.IsTextMediaType(mediaType))
-            text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        long? omittedSize = null;
+        bool truncated = false;
+        var textual = alwaysText || McpEndpointResponse.IsTextMediaType(mediaType);
+        var error = !response.IsSuccessStatusCode;
+        var limit = _http.MaxResponseContentBufferSize;
+        if (toolResult && !textual)
+            limit = Math.Min(limit, error ? 0 : Math.Max(0, _options.MaxBinaryBytes));
+        if (toolResult && error && !_options.ThrowOnUnsuccessfulResponse)
+        {
+            if (_options.ErrorDetail != McpErrorDetail.StatusAndBody)
+                limit = 0;
+            else if (textual && _options.MaxErrorBodyLength >= 0)
+                // Keep exact character counts for ordinary errors, even with a small display limit.
+                limit = Math.Min(limit, Math.Max(65536L, 4L * _options.MaxErrorBodyLength + 8));
+        }
+
+        if (!toolResult || (textual && limit == int.MaxValue))
+        {
+            if (textual)
+                text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            else
+                bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else if (!textual && response.Content.Headers.ContentLength is long length && length > limit)
+        {
+            if (limit == _http.MaxResponseContentBufferSize)
+                throw new HttpRequestException("Response exceeds HttpClient.MaxResponseContentBufferSize.");
+            omittedSize = length;
+        }
+        else if (textual && limit == 0)
+            text = string.Empty;
         else
-            bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        {
+            var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[Math.Min(16384L, limit + 1)];
+            while (buffer.Length <= limit)
+            {
+                int count = await stream.ReadAsync(chunk.AsMemory(0,
+                    (int)Math.Min(chunk.Length, limit + 1 - buffer.Length)), cancellationToken).ConfigureAwait(false);
+                if (count == 0)
+                    break;
+                buffer.Write(chunk, 0, count);
+            }
+
+            truncated = buffer.Length > limit;
+            if (truncated && limit == _http.MaxResponseContentBufferSize)
+                throw new HttpRequestException("Response exceeds HttpClient.MaxResponseContentBufferSize.");
+            if (textual)
+            {
+                using var content = new ByteArrayContent(buffer.GetBuffer(), 0, (int)buffer.Length);
+                content.Headers.ContentType = response.Content.Headers.ContentType;
+                text = await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else if (truncated)
+                omittedSize = buffer.Length;
+            else
+                bytes = buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+        }
 
         return new McpEndpointResponse
         {
@@ -454,6 +523,8 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
             MediaType = mediaType,
             Text = text,
             Body = bytes,
+            OmittedBinarySize = omittedSize,
+            Truncated = truncated,
         };
     }
 }

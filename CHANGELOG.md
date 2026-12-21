@@ -3,6 +3,21 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [2.0.1] - 2026-12-21
+
+### Fixed
+
+- Generated tools handle escaped C# keywords and endpoint parameters that share names with generated variables.
+- Generated tool calls stop reading oversized binary responses and limit error previews while retaining cancellation and timeout behavior.
+- Dynamic search sends a tool list notification only when the final set of tools changes.
+- The token report uses the official MCP client for protocol negotiation, SSE and pagination. Invalid or partial saved inventories now fail the check.
+- The quickstart explains XML documentation and the sample command selects a target framework.
+
+### Maintenance
+
+- Updated System.Text.Json to 10.0.16.
+- Release checks now cover Native AOT, packaged tool discovery on .NET 8, 9 and 10, and changelog validation before publication.
+
 ## [2.0.0] - 2026-12-06
 
 ### Changed

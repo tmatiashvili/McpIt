@@ -8,7 +8,7 @@ app's own endpoints, so your REST API and your MCP tools can never drift apart.
 ## Run it
 
 ```bash
-dotnet run --project samples/SampleApi
+dotnet run --project samples/SampleApi --framework net10.0
 ```
 
 On startup Kestrel prints the address it is listening on, for example

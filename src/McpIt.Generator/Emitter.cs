@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using static McpIt.Generator.ParameterClassifier;
 
 namespace McpIt.Generator;
 
@@ -55,19 +56,32 @@ public static class Emitter
 
     private static string BuildMethodBody(EndpointModel model, string routeBuild, string queryBuild, string bodyObjectBuild, string bodyTypeBuild)
     {
-        var allParams = new List<string> { "global::McpIt.IMcpEndpointInvoker invoker" };
+        // Keep endpoint names intact for the MCP schema. Rename only generated symbols.
+        var used = new HashSet<string>(model.Parameters.Select(p => p.Name));
+        string Allocate(string name)
+        {
+            while (!used.Add(name)) name = "_" + name;
+            return name;
+        }
+
+        var invoker = Allocate("invoker");
+        var accessor = Allocate("httpContextAccessor");
+        var cancellation = Allocate("cancellationToken");
+        var path = Allocate("__path");
+        var query = Allocate("__query");
+        var allParams = new List<string> { $"global::McpIt.IMcpEndpointInvoker {invoker}" };
 
         // Scope-gated tools receive IHttpContextAccessor as the second DI parameter so the
         // guard can inspect the caller's ClaimsPrincipal. Tools without RequiredScope get no
         // additional parameter and no guard check -- their emitted code is identical to today.
         if (model.RequiredScope is not null)
-            allParams.Add("global::Microsoft.AspNetCore.Http.IHttpContextAccessor httpContextAccessor");
+            allParams.Add($"global::Microsoft.AspNetCore.Http.IHttpContextAccessor {accessor}");
 
         // Optional parameters (with a default) must follow required ones in C#; a stable partition
         // keeps source order otherwise (issue #16).
         allParams.AddRange(model.Parameters.Where(p => !p.IsOptional).Select(EmitParameter));
         allParams.AddRange(model.Parameters.Where(p => p.IsOptional).Select(EmitParameter));
-        allParams.Add("global::System.Threading.CancellationToken cancellationToken = default");
+        allParams.Add($"global::System.Threading.CancellationToken {cancellation} = default");
         var paramList = string.Join(",\n            ", allParams);
 
         // The tool returns the MCP result the invoker builds from the endpoint's answer: text/JSON
@@ -75,7 +89,7 @@ public static class Emitter
         // isError result for a non-2xx answer (#17, #18).
         const string resultType = "global::System.Threading.Tasks.Task<global::ModelContextProtocol.Protocol.CallToolResult>";
         var invokeCall =
-            $"invoker.InvokeToolAsync(\"{model.HttpMethod}\", __path, __query, {bodyObjectBuild}, {bodyTypeBuild}, {BuildOutputShapeExpression(model)}, cancellationToken)";
+            $"{invoker}.InvokeToolAsync(\"{model.HttpMethod}\", {path}, {query}, {bodyObjectBuild}, {bodyTypeBuild}, {BuildOutputShapeExpression(model)}, {cancellation})";
 
         // --- Scope-gated path: async, so the guard's denial and the awaited call can share a body ---
         if (model.RequiredScope is not null)
@@ -90,10 +104,10 @@ public static class Emitter
                 public static async {{resultType}} Invoke(
                         {{paramList}})
                     {
-                        if (!global::McpIt.McpScopeGuard.HasScope(httpContextAccessor, "{{escapedScope}}"))
+                        if (!global::McpIt.McpScopeGuard.HasScope({{accessor}}, "{{escapedScope}}"))
                             return global::McpIt.McpToolResults.{{deniedResult}}(global::McpIt.McpScopeGuard.Denied("{{escapedToolName}}", "{{escapedScope}}"));
-                        string __path = {{routeBuild}};
-                        string? __query = {{queryBuild}};
+                        string {{path}} = {{routeBuild}};
+                        string? {{query}} = {{queryBuild}};
                         return await {{invokeCall}};
                     }
                 """;
@@ -103,8 +117,8 @@ public static class Emitter
             public static {{resultType}} Invoke(
                     {{paramList}})
                 {
-                    string __path = {{routeBuild}};
-                    string? __query = {{queryBuild}};
+                    string {{path}} = {{routeBuild}};
+                    string? {{query}} = {{queryBuild}};
                     return {{invokeCall}};
                 }
             """;
@@ -160,8 +174,8 @@ public static class Emitter
     private static string EmitParameter(ParameterModel p)
     {
         var decl = p.IsOptional
-            ? $"{p.TypeFullyQualified} {p.Name} = {p.DefaultValue}"
-            : $"{p.TypeFullyQualified} {p.Name}";
+            ? $"{p.TypeFullyQualified} {Identifier(p.Name)} = {p.DefaultValue}"
+            : $"{p.TypeFullyQualified} {Identifier(p.Name)}";
         var annotations = Annotations(p.Description, p.Constraints);
         return annotations.Length > 0 ? $"{annotations} {decl}" : decl;
     }
@@ -381,9 +395,9 @@ public static class Emitter
         // Route values: Route-source arguments, plus members of an [AsParameters] argument that
         // are named in the template (#15). Name = token name, Value = C# expression.
         var routeParams = model.Parameters.Where(p => p.Source == ParameterSource.Route)
-            .Select(p => (Name: p.Name, Value: p.Name))
+            .Select(p => (Name: p.Name, Value: Identifier(p.Name)))
             .Concat(model.Parameters.Where(p => p.IsFlattened)
-                .SelectMany(p => p.Members.Where(m => m.IsRoute).Select(m => (Name: m.Key, Value: p.Name + m.Access))))
+                .SelectMany(p => p.Members.Where(m => m.IsRoute).Select(m => (Name: m.Key, Value: Identifier(p.Name) + m.Access))))
             .ToList();
         var tokens = RouteTokens.ParseParameters(template);
         if (tokens.Count == 0)
@@ -461,7 +475,7 @@ public static class Emitter
             // A flattened [FromQuery]/[AsParameters] object: one pair per member (#15).
             if (p.IsFlattened)
                 return p.Members.Where(m => !m.IsRoute).Select(m =>
-                    $"global::McpIt.QueryStringBuilder.Pair({Literal(m.Key)}, {p.Name}{m.Access})");
+                    $"global::McpIt.QueryStringBuilder.Pair({Literal(m.Key)}, {Identifier(p.Name)}{m.Access})");
             return new[] { QueryPair(p) };
         }).ToList();
         if (parts.Count == 0) return "null";
@@ -477,7 +491,7 @@ public static class Emitter
     {
         // WireName ([FromQuery(Name = ...)]) is already escaped by the classifier.
         var key = Literal(p.WireName ?? System.Uri.EscapeDataString(p.Name));
-        var pair = $"global::McpIt.QueryStringBuilder.Pair({key}, {p.Name})";
+        var pair = $"global::McpIt.QueryStringBuilder.Pair({key}, {Identifier(p.Name)})";
 
         // An optional parameter left at its declared default is omitted: the endpoint applies
         // the same default, and an empty value ("countryCode=") could bind differently (#16).
@@ -486,7 +500,7 @@ public static class Emitter
             return pair;
 
         var atDefault =
-            $"global::System.Collections.Generic.EqualityComparer<{p.TypeFullyQualified}>.Default.Equals({p.Name}, {p.DefaultValue})";
+            $"global::System.Collections.Generic.EqualityComparer<{p.TypeFullyQualified}>.Default.Equals({Identifier(p.Name)}, {p.DefaultValue})";
         return $"({atDefault} ? null : {pair})";
     }
 
@@ -497,7 +511,7 @@ public static class Emitter
         if (FormEmitter.BodyExpression(model) is { } form) return form;
         var bodyParam = model.BodyParameter;
         if (bodyParam is null) return "(object?)null";
-        return $"(object?){bodyParam.Name}";
+        return $"(object?){Identifier(bodyParam.Name)}";
     }
 
     // Returns a typeof() expression for the body parameter's non-nullable type, or a typed null.

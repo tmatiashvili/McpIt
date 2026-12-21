@@ -23,6 +23,17 @@ public class McpToolSearchDynamicModeTests
     private static readonly Func<string, bool> AllRegistered = _ => true;
 
     [Fact]
+    public void Repeating_an_oversized_search_does_not_signal_transient_evictions()
+    {
+        string[] names = ["a", "b", "c"];
+        var sessions = new McpToolSearchSessions(new HashSet<string>(names), 2);
+        Assert.True(sessions.Begin("session"));
+        Assert.True(sessions.Discover("session", names, AllRegistered));
+        Assert.False(sessions.Discover("session", names, AllRegistered));
+        Assert.True(sessions.Snapshot("session")!.SetEquals(["a", "b"]));
+    }
+
+    [Fact]
     public void MaxDiscoveredTools_defaults_to_20()
     {
         Assert.Equal(20, new McpToolSearchOptions().MaxDiscoveredTools);

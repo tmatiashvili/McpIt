@@ -26,6 +26,30 @@ public class OptionalParameterTests
     private const string Tool = "Demo.Generated.CatalogController_Countries_Tool";
 
     [Fact]
+    public void Escaped_identifiers_keep_their_wire_names()
+    {
+        var runner = GeneratedToolRunner.Compile(Controller("""
+            [HttpGet("api/{class}")]
+            [McpTool]
+            public IActionResult Countries(string @class, string @event = "") => Ok();
+            """));
+
+        var call = runner.Call(Tool, new Dictionary<string, object?> { ["class"] = "a", ["event"] = "b" });
+        Assert.Equal("event=b", call.Query);
+    }
+
+    [Fact]
+    public void Injected_parameters_and_locals_avoid_endpoint_names()
+    {
+        GeneratedToolRunner.Compile(Controller("""
+            [HttpGet("api/countries")]
+            [McpTool(RequiredScope = "catalog")]
+            public IActionResult Countries(string invoker, string _invoker, string httpContextAccessor,
+                string cancellationToken, string __path, string __query) => Ok();
+            """));
+    }
+
+    [Fact]
     public void Issue_repro_only_non_optional_parameters_are_required()
     {
         var runner = GeneratedToolRunner.Compile(Controller("""

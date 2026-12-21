@@ -3,6 +3,15 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Generate distinct tools for overloaded controller actions, honor separate action routes and bind route aliases.
+- Reject unsafe integer inputs in the playground and refresh tool discovery after list changes.
+- Limit successful text and JSON responses to 8 MiB before shaping. Configure `McpEndpointsOptions.MaxTextBytes` to adjust this limit or set it to a negative value to restore the previous behavior.
+- Account for project source exclusions in `mcpit doctor`, synchronize source template package references and update GitHub repository links.
+
 ## [2.5.0] - 2026-12-21
 
 ### Added

@@ -9,6 +9,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="McpIt" Version="2.4.0" />
+    <PackageReference Include="McpIt" Version="2.5.0" />
   </ItemGroup>
 </Project>

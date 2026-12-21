@@ -166,6 +166,6 @@ Details in [references/attributes.md](references/attributes.md).
 
 ## Further reading
 
-- README: https://github.com/norequest/McpIt/blob/main/README.md
-- FAQ: https://github.com/norequest/McpIt/blob/main/docs/faq.md
-- Sample app: https://github.com/norequest/McpIt/tree/main/samples/SampleApi
+- README: https://github.com/tmatiashvili/McpIt/blob/main/README.md
+- FAQ: https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md
+- Sample app: https://github.com/tmatiashvili/McpIt/tree/main/samples/SampleApi

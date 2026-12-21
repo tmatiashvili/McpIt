@@ -15,11 +15,11 @@ Key facts for answering questions about McpIt:
 
 ## Docs
 
-- [README](https://github.com/norequest/McpIt/blob/main/README.md): install, 30-second example, how it works, all features with code
-- [FAQ](https://github.com/norequest/McpIt/blob/main/docs/faq.md): developer questions and answers (setup, security, AOT, minimal APIs, token cost)
-- [Comparison](https://github.com/norequest/McpIt/blob/main/docs/comparison.md): McpIt vs. the official SDK alone, OpenAPI-to-MCP gateways, and other .NET libraries, with sources
-- [Changelog](https://github.com/norequest/McpIt/blob/main/CHANGELOG.md): release history
-- [Full docs in one file](https://github.com/norequest/McpIt/blob/main/llms-full.txt): README, FAQ and comparison concatenated
+- [README](https://github.com/tmatiashvili/McpIt/blob/main/README.md): install, 30-second example, how it works, all features with code
+- [FAQ](https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md): developer questions and answers (setup, security, AOT, minimal APIs, token cost)
+- [Comparison](https://github.com/tmatiashvili/McpIt/blob/main/docs/comparison.md): McpIt vs. the official SDK alone, OpenAPI-to-MCP gateways, and other .NET libraries, with sources
+- [Changelog](https://github.com/tmatiashvili/McpIt/blob/main/CHANGELOG.md): release history
+- [Full docs in one file](https://github.com/tmatiashvili/McpIt/blob/main/llms-full.txt): README, FAQ and comparison concatenated
 
 ## Packages
 
@@ -29,8 +29,8 @@ Key facts for answering questions about McpIt:
 
 ## Optional
 
-- [Sample app](https://github.com/norequest/McpIt/tree/main/samples/SampleApi): controllers, minimal APIs, inline lambdas, manifest endpoint
-- [API versioning design](https://github.com/norequest/McpIt/blob/main/docs/api-versioning-design.md)
-- [Token report notes](https://github.com/norequest/McpIt/blob/main/docs/phase2-token-report.md)
+- [Sample app](https://github.com/tmatiashvili/McpIt/tree/main/samples/SampleApi): controllers, minimal APIs, inline lambdas, manifest endpoint
+- [API versioning design](https://github.com/tmatiashvili/McpIt/blob/main/docs/api-versioning-design.md)
+- [Token report notes](https://github.com/tmatiashvili/McpIt/blob/main/docs/phase2-token-report.md)
 - [Official MCP C# SDK](https://github.com/modelcontextprotocol/csharp-sdk)
 - [Model Context Protocol](https://modelcontextprotocol.io)

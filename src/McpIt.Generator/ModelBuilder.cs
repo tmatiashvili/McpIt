@@ -11,15 +11,6 @@ namespace McpIt.Generator;
 
 public static class ModelBuilder
 {
-    private static readonly (string Attr, string Verb)[] VerbAttributes =
-    [
-        ("Microsoft.AspNetCore.Mvc.HttpGetAttribute", "GET"),
-        ("Microsoft.AspNetCore.Mvc.HttpPostAttribute", "POST"),
-        ("Microsoft.AspNetCore.Mvc.HttpPutAttribute", "PUT"),
-        ("Microsoft.AspNetCore.Mvc.HttpDeleteAttribute", "DELETE"),
-        ("Microsoft.AspNetCore.Mvc.HttpPatchAttribute", "PATCH")
-    ];
-
     public static EndpointModel? Build(GeneratorAttributeSyntaxContext ctx)
     {
         if (ctx.TargetSymbol is not IMethodSymbol method) return null;
@@ -33,7 +24,7 @@ public static class ModelBuilder
             ? string.Empty
             : method.ContainingType.ContainingNamespace.ToDisplayString();
 
-        var className = $"{method.ContainingType.Name}_{method.Name}_Tool";
+        var className = ControllerToolClassName(method);
 
         var mcpAttr = ctx.Attributes.FirstOrDefault();
         var classMcpAttr = GetClassMcpAttribute(method.ContainingType);
@@ -70,7 +61,7 @@ public static class ModelBuilder
             .FirstOrDefault(kv => kv.Key == "AllowDestructive").Value.Value is bool cb && cb;
         var allowDestructive = actionAllowDestructive || classAllowDestructive;
 
-        var (httpMethod, methodRoute) = GetVerbAndRoute(method);
+        var (httpMethod, methodRoute, ambiguousRoute) = RouteTokens.GetVerbAndRoute(method, "GET");
         var classRoute = RouteTokens.GetClassRoute(method.ContainingType);
         var route = RouteTokens.CombineControllerRoute(classRoute, methodRoute);
 
@@ -161,7 +152,8 @@ public static class ModelBuilder
             Kind: endpointKind,
             CanUseToolBody: ParameterClassifier.CanUseToolBody(method.Parameters, endpointKind),
             OpenWorld: openWorld,
-            SafetyConflict: SafetyHints.Conflict(classSafety, actionSafety));
+            SafetyConflict: SafetyHints.Conflict(classSafety, actionSafety),
+            AmbiguousRoute: ambiguousRoute);
     }
 
     // [McpTool(AlwaysListed)] (#28): an explicit action value wins over the class default.
@@ -342,21 +334,21 @@ public static class ModelBuilder
         return Regex.Replace(methodName, @"(?<=[a-z0-9])([A-Z])", " $1");
     }
 
-    private static (string Verb, string Route) GetVerbAndRoute(IMethodSymbol method)
+    private static string ControllerToolClassName(IMethodSymbol method)
     {
-        foreach (var attr in method.GetAttributes())
-        {
-            var name = attr.AttributeClass?.ToDisplayString();
-            var match = VerbAttributes.FirstOrDefault(v => v.Attr == name);
-            if (match.Attr is not null)
-            {
-                var route = attr.ConstructorArguments.Length > 0
-                    ? attr.ConstructorArguments[0].Value as string ?? string.Empty
-                    : string.Empty;
-                return (match.Verb, route);
-            }
-        }
-        return ("GET", string.Empty);
+        var name = $"{method.ContainingType.Name}_{method.Name}_Tool";
+        var members = method.ContainingType.GetMembers(method.Name);
+        if (members.Length < 2) return name;
+
+        // Only annotated overloads produce source. Sort by signature so declaration order and
+        // partial file order do not change class names or Roslyn hint names.
+        var actions = members.OfType<IMethodSymbol>()
+            .Where(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "McpIt.McpToolAttribute"))
+            .OrderBy(m => m.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat), StringComparer.Ordinal)
+            .ToList();
+        if (actions.Count < 2) return name;
+        var index = actions.FindIndex(m => SymbolEqualityComparer.Default.Equals(m, method));
+        return name + "_" + (index + 1).ToString(CultureInfo.InvariantCulture);
     }
 
     private static AttributeData? GetClassMcpAttribute(INamedTypeSymbol type) =>

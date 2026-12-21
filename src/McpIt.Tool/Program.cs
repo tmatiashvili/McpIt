@@ -69,7 +69,7 @@ try
         return Invalid("Specify an existing .csproj file or its directory.");
 
     findings.AddRange(ProjectChecks.Inspect(project));
-    findings.AddRange(SourceChecks.Inspect(SourceFiles(Path.GetDirectoryName(project)!).ToArray()));
+    findings.AddRange(SourceChecks.InspectProject(project));
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException or JsonException)
 {
@@ -102,20 +102,3 @@ else
     Console.WriteLine($"{(passed ? "Passed" : "Failed")} — {errors} errors, {warnings} warnings");
 }
 return passed ? 0 : 1;
-
-static IEnumerable<string> SourceFiles(string root)
-{
-    var options = new EnumerationOptions
-    {
-        AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden,
-        IgnoreInaccessible = false
-    };
-    foreach (var file in Directory.EnumerateFiles(root, "*.cs", options))
-        yield return file;
-    foreach (var directory in Directory.EnumerateDirectories(root, "*", options))
-    {
-        if (Path.GetFileName(directory) is "bin" or "obj" or "node_modules" ||
-            Directory.EnumerateFiles(directory, "*.csproj").Any()) continue;
-        foreach (var file in SourceFiles(directory)) yield return file;
-    }
-}

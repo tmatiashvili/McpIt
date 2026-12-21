@@ -79,7 +79,8 @@ public static partial class ParameterClassifier
             : null;
         return new ParameterModel(p.Name, emittedType, source, Description: description,
             Constraints: constraints, DefaultValue: defaultValue, InferredBody: inferredBody,
-            WireName: string.IsNullOrEmpty(binderName) ? null : EscapeKey(binderName!),
+            WireName: source == ParameterSource.Route ? RouteAlias(p)
+                : string.IsNullOrEmpty(binderName) ? null : EscapeKey(binderName!),
             StringBound: argumentType is not null);
     }
 
@@ -346,7 +347,7 @@ public static partial class ParameterClassifier
 
         if (source == ParameterSource.Route)
         {
-            var token = RouteTokens.FindParameter(route, p.Name);
+            var token = RouteTokens.FindParameter(route, RouteAlias(p) ?? p.Name);
             if (token is not { CanBeOmitted: true }) return (typeName, null);
             if (p.HasExplicitDefaultValue) return (typeName, FormatDefault(p));
             return (MakeNullable(typeName), "null");
@@ -430,12 +431,19 @@ public static partial class ParameterClassifier
         return null;
     }
 
+    private static string? RouteAlias(IParameterSymbol p)
+    {
+        if (FindAttribute(p, FromRouteAttributeFqn) is not { } attribute) return null;
+        var alias = NamedString(attribute, "Name");
+        return string.IsNullOrEmpty(alias) ? null : alias;
+    }
+
     private static (ParameterSource Source, bool InferredBody) DetermineSource(
         IParameterSymbol p, string route, EndpointKind kind, string httpMethod)
     {
         // Matches every token form ({id:int}, {id?}, {id=5}, {**id}) case-insensitively, on the
         // combined controller + action template (issue #13).
-        if (RouteTokens.FindParameter(route, p.Name) is not null)
+        if (RouteTokens.FindParameter(route, RouteAlias(p) ?? p.Name) is not null)
             return (ParameterSource.Route, false);
 
         if (HasAttribute(p, FromBodyAttributeFqn)) return (ParameterSource.Body, false);

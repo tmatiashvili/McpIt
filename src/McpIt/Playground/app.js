@@ -114,12 +114,23 @@
     } };
   }
 
+  // JSON.parse and numeric inputs both convert integer IDs to doubles. Reject
+  // rounded values before switching modes or dispatching, including nested IDs.
+  function validateNumbers(value) {
+    if (typeof value === 'number' && (!Number.isFinite(value) ||
+        (Number.isInteger(value) && !Number.isSafeInteger(value))))
+      throw new Error('Number outside the safe range. Use integers from -9007199254740991 to 9007199254740991.');
+    if (value && typeof value === 'object')
+      for (const item of Object.values(value)) validateNumbers(item);
+  }
+
   function fromFields() {
     const args = Object.create(null);
     for (const control of controls) {
       const value = control.read();
       if (value !== undefined) args[control.key] = value;
     }
+    validateNumbers(args);
     return args;
   }
 
@@ -128,6 +139,7 @@
     try { args = JSON.parse(ui.arguments.value); }
     catch { throw new Error('Enter valid JSON arguments.'); }
     if (!isObject(args)) throw new Error('Arguments must be a JSON object.');
+    validateNumbers(args);
     return args;
   }
 
@@ -153,6 +165,7 @@
 
   function select(tool) {
     selected = tool;
+    ui.run.disabled = !tool;
     ui.workspace.hidden = !tool;
     ui.empty.hidden = !!tool;
     controls = [];
@@ -174,6 +187,29 @@
     ui.raw.checked = ui.fields.hidden = false;
     ui.arguments.hidden = true;
     ui.arguments.value = '{}';
+  }
+
+  async function refreshInventory(signal) {
+    try {
+      const inventory = await client.list(signal);
+      signal.throwIfAborted();
+      tools = inventory;
+      // Keep the form and last result intact. If the tool changed, require a
+      // fresh selection before another run with potentially stale inputs.
+      const updated = tools.find(t => t.name === selected.name);
+      if (updated && pretty(updated.inputSchema) === pretty(selected.inputSchema) &&
+          pretty(updated.annotations) === pretty(selected.annotations)) {
+        selected = updated;
+        ui.description.textContent = updated.description || 'No description provided.';
+        ui.schema.textContent = pretty({ inputSchema: updated.inputSchema || {}, outputSchema: updated.outputSchema });
+      } else {
+        selected = null;
+        ui.message.textContent += ' The selected tool changed or was removed. Select a tool to run again.';
+      }
+      renderTools();
+    } catch {
+      ui.message.textContent += ' Could not update the tool list. Refresh to retry.';
+    }
   }
 
   async function execute(listing) {
@@ -230,6 +266,10 @@
         ui.copy.disabled = false;
         status(result.isError ? 'Tool error' : 'Connected', result.isError ? 'error' : 'ready');
         if (result.isError) ui.message.textContent = 'The tool returned an error.';
+        if (client.listChanged) {
+          ui.timing.textContent = Math.round(performance.now() - started) + ' ms';
+          await refreshInventory(controller.signal);
+        }
       }
     } catch (error) {
       const failed = controller.signal.aborted
@@ -243,8 +283,9 @@
       if (!selected) ui.empty.textContent = 'Check the endpoint and refresh to retry.';
     } finally {
       clearTimeout(timer);
-      if (!listing) ui.timing.textContent = Math.round(performance.now() - started) + ' ms';
+      if (!listing && !ui.timing.textContent) ui.timing.textContent = Math.round(performance.now() - started) + ' ms';
       busy(null);
+      ui.run.disabled = !selected;
     }
   }
 

@@ -3,7 +3,7 @@
 Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 2.0.0 (current NuGet release) unless marked otherwise.
 
 - Package: [`McpIt` on NuGet](https://www.nuget.org/packages/McpIt)
-- Source: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
+- Source: [github.com/tmatiashvili/McpIt](https://github.com/tmatiashvili/McpIt)
 - Comparison with alternatives: [comparison.md](comparison.md)
 
 ---

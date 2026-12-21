@@ -492,6 +492,15 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
         var textual = alwaysText || McpEndpointResponse.IsTextMediaType(mediaType);
         var error = !response.IsSuccessStatusCode;
         var limit = _http.MaxResponseContentBufferSize;
+        var successText = toolResult && textual && !error;
+        if (successText && _options.MaxTextBytes >= 0)
+            limit = Math.Min(limit, _options.MaxTextBytes);
+
+        McpException TextLimitExceeded() => new(
+            $"Text response exceeds McpEndpointsOptions.MaxTextBytes ({limit} bytes). Request fewer results or use pagination.");
+
+        if (successText && limit < _http.MaxResponseContentBufferSize && response.Content.Headers.ContentLength > limit)
+            throw TextLimitExceeded();
         if (toolResult && !textual)
             limit = Math.Min(limit, error ? 0 : Math.Max(0, _options.MaxBinaryBytes));
         if (toolResult && error && !_options.ThrowOnUnsuccessfulResponse)
@@ -516,7 +525,7 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
                 throw new HttpRequestException("Response exceeds HttpClient.MaxResponseContentBufferSize.");
             omittedSize = length;
         }
-        else if (textual && limit == 0)
+        else if (textual && error && limit == 0)
             text = string.Empty;
         else
         {
@@ -533,6 +542,8 @@ public sealed class HttpClientMcpEndpointInvoker : IMcpEndpointInvoker
             }
 
             truncated = buffer.Length > limit;
+            if (truncated && successText && limit < _http.MaxResponseContentBufferSize)
+                throw TextLimitExceeded();
             if (truncated && limit == _http.MaxResponseContentBufferSize)
                 throw new HttpRequestException("Response exceeds HttpClient.MaxResponseContentBufferSize.");
             if (textual)

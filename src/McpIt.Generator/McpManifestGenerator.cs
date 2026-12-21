@@ -42,20 +42,6 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
     private const string McpToolAttributeFqn = "McpIt.McpToolAttribute";
     private const string DescriptionAttributeFqn = "System.ComponentModel.DescriptionAttribute";
     private const string CancellationTokenFqn = "System.Threading.CancellationToken";
-    private const string RouteAttributeFqn = "Microsoft.AspNetCore.Mvc.RouteAttribute";
-
-    // Mirrors ModelBuilder.VerbAttributes. Duplicated here because ModelBuilder is owned by the
-    // main generator pipeline and must not be called from this generator directly. Unify in a
-    // future refactor once both generators share a common model-building library.
-    private static readonly (string Attr, string Verb)[] VerbAttributes =
-    [
-        ("Microsoft.AspNetCore.Mvc.HttpGetAttribute",    "GET"),
-        ("Microsoft.AspNetCore.Mvc.HttpPostAttribute",   "POST"),
-        ("Microsoft.AspNetCore.Mvc.HttpPutAttribute",    "PUT"),
-        ("Microsoft.AspNetCore.Mvc.HttpDeleteAttribute", "DELETE"),
-        ("Microsoft.AspNetCore.Mvc.HttpPatchAttribute",  "PATCH"),
-    ];
-
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         // Discover every method that carries [McpTool] (controller actions AND minimal-API handlers).
@@ -133,11 +119,10 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
 
         // -----------------------------------------------------------------------
         // HTTP verb and route: read controller-action attributes.
-        // Mirrors ModelBuilder.GetVerbAndRoute + GetClassRoute + CombineRoutes.
         // Minimal-API handler methods carry no verb/route attributes; they receive
         // empty strings (documented limitation above).
         // -----------------------------------------------------------------------
-        var (httpVerb, methodRoute) = GetVerbAndRoute(method);
+        var (httpVerb, methodRoute, _) = RouteTokens.GetVerbAndRoute(method, string.Empty);
         var classRoute = RouteTokens.GetClassRoute(method.ContainingType);
         var route = RouteTokens.Expand(RouteTokens.CombineControllerRoute(classRoute, methodRoute), method);
 
@@ -207,31 +192,6 @@ public sealed class McpManifestGenerator : IIncrementalGenerator
         }
         return p.Type.ToDisplayString();
     }
-
-    // ---------------------------------------------------------------------------
-    // HTTP verb + route helpers (mirror ModelBuilder's controller-action logic;
-    // duplicated here and should be unified in a future refactor).
-    // ---------------------------------------------------------------------------
-
-    private static (string Verb, string Route) GetVerbAndRoute(IMethodSymbol method)
-    {
-        foreach (var attr in method.GetAttributes())
-        {
-            var name = attr.AttributeClass?.ToDisplayString();
-            var match = VerbAttributes.FirstOrDefault(v => v.Attr == name);
-            if (match.Attr is not null)
-            {
-                var route = attr.ConstructorArguments.Length > 0
-                    ? attr.ConstructorArguments[0].Value as string ?? string.Empty
-                    : string.Empty;
-                return (match.Verb, route);
-            }
-        }
-        // No verb attribute found: empty strings indicate undetermined verb/route
-        // (common for minimal-API handlers; documented limitation).
-        return (string.Empty, string.Empty);
-    }
-
 
     // ---------------------------------------------------------------------------
     // API-version helpers (mirror ModelBuilder's private methods; duplicated here

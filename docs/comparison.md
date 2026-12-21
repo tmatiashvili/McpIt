@@ -25,7 +25,7 @@ The SDK ([`ModelContextProtocol`](https://www.nuget.org/packages/ModelContextPro
 
 ### 2. Build-time generation from your endpoints (McpIt)
 
-[McpIt](https://github.com/norequest/McpIt) (MIT) is a Roslyn source generator. `[McpTool]` on a controller action or minimal-API handler makes the generator emit an SDK tool class at compile time. A tool call is executed as a loopback HTTP request to your own app, so the full ASP.NET Core pipeline runs.
+[McpIt](https://github.com/tmatiashvili/McpIt) (MIT) is a Roslyn source generator. `[McpTool]` on a controller action or minimal-API handler makes the generator emit an SDK tool class at compile time. A tool call is executed as a loopback HTTP request to your own app, so the full ASP.NET Core pipeline runs.
 
 - Tool definitions are compiled code: visible in the IDE, checked by the compiler, and covered by build diagnostics (missing description, unacknowledged destructive endpoint, unresolved API-version token).
 - No OpenAPI document and no runtime scanning of controllers.
@@ -89,4 +89,4 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 - Runtime libraries: https://github.com/ZeroMCP/ZeroMCP.net, https://www.nuget.org/packages/SwaggerMcp, https://github.com/hovik-aghajanyan/nabu.net, https://github.com/LadislavSopko/net-api-with-mcp, https://github.com/wertzui/AutoMCP, https://github.com/DED-Zlodey/McpEndpointsTools
 - OpenAPI bridges: https://github.com/abdebek/MCPify, https://github.com/grparry/MCPInvoke, https://github.com/ouvreboite/openapi-to-mcp, https://github.com/gunpal5/QuickMCP
 - Platforms: https://learn.microsoft.com/azure/api-management/mcp-server-overview, https://www.nuget.org/packages/Microsoft.Azure.Functions.Worker.Extensions.Mcp
-- McpIt: https://github.com/norequest/McpIt, https://www.nuget.org/packages/McpIt
+- McpIt: https://github.com/tmatiashvili/McpIt, https://www.nuget.org/packages/McpIt

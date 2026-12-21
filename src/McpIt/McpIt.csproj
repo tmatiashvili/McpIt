@@ -14,6 +14,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Playground/*" LogicalName="McpIt.Playground.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <!-- Flows transitively to consumers: provides AddMcpServer/MapMcp and the
          ModelContextProtocol.Server attributes the generated tools reference. -->

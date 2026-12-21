@@ -457,6 +457,22 @@ For other agents, copy the `skills/mcpit` folder into the agent's skills directo
 
 ---
 
+## Tool playground
+
+Explore and call tools from a browser in your ASP.NET Core app. Add the playground next to your existing MCP mapping.
+
+```csharp
+app.MapMcp("/mcp");
+if (app.Environment.IsDevelopment())
+    app.MapMcpPlayground();
+```
+
+Open `/mcp/playground` on the app's origin. Filter the advertised tools, inspect input and output schemas, then enter arguments in the generated fields or switch to raw JSON. **Run tool** sends a real MCP call. The response panel shows the result, elapsed time and a copy button. Refresh the list after a dynamic search to see newly exposed tools.
+
+The page and browser client are embedded in McpIt. They use the same origin and browser credentials, with no separate frontend build or proxy. For a custom route, use `app.MapMcpPlayground("/try", mcpPath: "/api/mcp")`. Both paths are relative to the app's path base.
+
+The playground is opt-in. Protect the MCP endpoint independently of the page. You can apply `.RequireAuthorization("operators")` to each mapping when that policy is configured. Calls without an explicit read-only hint and calls marked destructive require confirmation. Hints are advisory. Canceling or timing out after 30 seconds stops the browser from waiting, and the server may still finish the operation.
+
 ## Diagnose a project with `mcpit doctor`
 
 Run the diagnostic tool from a checkout with the .NET 10 SDK. It can inspect projects targeting .NET 8, 9 or 10.

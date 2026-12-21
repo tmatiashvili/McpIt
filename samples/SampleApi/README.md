@@ -8,7 +8,7 @@ app's own endpoints, so your REST API and your MCP tools can never drift apart.
 ## Run it
 
 ```bash
-dotnet run --project samples/SampleApi --framework net10.0
+dotnet run --project samples/SampleApi --framework net10.0 -- --environment Development
 ```
 
 On startup Kestrel prints the address it is listening on, for example
@@ -16,6 +16,7 @@ On startup Kestrel prints the address it is listening on, for example
 
 - REST API + Swagger UI at `/swagger` (the root `/` redirects here)
 - MCP server at `/mcp`
+- Tool playground at `/mcp/playground` in Development. Select `getOrder`, enter `1` for `id`, and choose **Run tool** to see the sample order.
 
 ## What got generated
 

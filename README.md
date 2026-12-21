@@ -8,7 +8,7 @@
 
 [![NuGet](https://img.shields.io/nuget/v/McpIt.svg)](https://www.nuget.org/packages/McpIt)
 [![Downloads](https://img.shields.io/nuget/dt/McpIt.svg)](https://www.nuget.org/packages/McpIt)
-[![CI](https://github.com/norequest/McpIt/actions/workflows/ci.yml/badge.svg)](https://github.com/norequest/McpIt/actions/workflows/ci.yml)
+[![CI](https://github.com/tmatiashvili/McpIt/actions/workflows/ci.yml/badge.svg)](https://github.com/tmatiashvili/McpIt/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -163,7 +163,7 @@ McpIt does not replace the official SDK. It sits on top of it: the SDK serves th
 
 Without McpIt you write and maintain a parallel `[McpServerTool]` class for every endpoint you want an agent to reach, keeping its parameters, schema, and description in sync with the controller by hand. McpIt removes that layer: the endpoints you already have become the tools.
 
-How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparison.md](https://github.com/norequest/McpIt/blob/main/docs/comparison.md). Common questions: [FAQ](#faq) and [docs/faq.md](https://github.com/norequest/McpIt/blob/main/docs/faq.md).
+How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparison.md](https://github.com/tmatiashvili/McpIt/blob/main/docs/comparison.md). Common questions: [FAQ](#faq) and [docs/faq.md](https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md).
 
 ---
 
@@ -278,6 +278,8 @@ The answer's `Content-Type` decides what the agent gets:
 | `image/*` | image content (base64 `data`, `mimeType`) |
 | `audio/*` | audio content |
 | anything else (`application/pdf`, `application/octet-stream`, office formats) | an embedded resource with a base64 `blob`, the `mimeType` and the URI `mcpit://endpoint/<path>` |
+
+Generated tools limit successful text and JSON responses to 8 MiB before output shaping. Oversized responses fail with a tool error so callers never receive partial JSON. Prefer pagination for large collections. Set `McpEndpointsOptions.MaxTextBytes` to adjust the limit, use zero for empty bodies only, or use a negative value to retain only the HTTP client buffer limit.
 
 Binary answers larger than `MaxBinaryBytes` (default 1 MiB) are replaced by a short text such as `Binary response not returned: application/pdf, 3.2 MB, over the McpEndpointsOptions.MaxBinaryBytes limit of 1 MB.`, since base64 content lands in the model's context. Set `MaxBinaryBytes = 0` to always return that text instead of the bytes.
 
@@ -467,7 +469,7 @@ The [`skills/mcpit`](skills/mcpit/SKILL.md) skill teaches a coding agent to add 
 
 ```bash
 # Claude Code
-/plugin marketplace add norequest/McpIt
+/plugin marketplace add tmatiashvili/McpIt
 /plugin install mcpit@mcpit
 ```
 
@@ -485,7 +487,7 @@ if (app.Environment.IsDevelopment())
     app.MapMcpPlayground();
 ```
 
-Open `/mcp/playground` on the app's origin. Filter the advertised tools, inspect input and output schemas, then enter arguments in the generated fields or switch to raw JSON. **Run tool** sends a real MCP call. The response panel shows the result, elapsed time and a copy button. Refresh the list after a dynamic search to see newly exposed tools.
+Open `/mcp/playground` on the app's origin. Filter the advertised tools, inspect input and output schemas, then enter arguments in the generated fields or switch to raw JSON. **Run tool** sends a real MCP call. The response panel shows the result, elapsed time and a copy button. When the server sends a tool list change during a call, the playground refreshes the list automatically. Both input modes reject integers outside the JavaScript safe range (±9,007,199,254,740,991) to avoid sending rounded IDs.
 
 The page and browser client are embedded in McpIt. They use the same origin and browser credentials, with no separate frontend build or proxy. For a custom route, use `app.MapMcpPlayground("/try", mcpPath: "/api/mcp")`. Both paths are relative to the app's path base.
 
@@ -513,7 +515,7 @@ mcpit doctor src/Orders --strict --json > doctor.json
 | MCPD1xx | C# registration calls, HTTP transport, endpoint mapping and annotated handlers |
 | MCPD2xx | With `--endpoint`, live tool discovery, duplicate names, missing descriptions and search mode |
 
-Local checks read the project, nearest `Directory.Build.props`, existing restore metadata and C# syntax. They never build or run your project. Run `dotnet restore` first for a package-based app. Conditional compilation, custom imports, linked files and registration in other assemblies can make static findings inconclusive.
+Local checks read the project, nearest `Directory.Build.props`, existing restore metadata and C# syntax. They honor unconditional, project-relative `<Compile Remove="...">` patterns and report `MCPD108` for exclusions that require MSBuild evaluation. They never build or run your project. Run `dotnet restore` first for a package-based app. Conditional compilation, custom imports, linked files and registration in other assemblies can make static findings inconclusive.
 
 The optional endpoint check uses Streamable HTTP with a 15-second timeout. It lists advertised tools without invoking them. Search mode may hide additional tools. Use an endpoint accessible without credentials.
 
@@ -623,6 +625,8 @@ The schema is built by the MCP SDK from `typeof(T)` (`[McpServerTool(UseStructur
 ---
 
 ## Where parameters are sent
+
+With `[FromRoute(Name = "id")] int orderId`, the tool accepts `orderId` and fills the route token `{id}`. Controller actions can use `[HttpGet("{id}")]` or pair `[HttpGet]` with `[Route("{id}")]`. Give overloaded actions distinct `[McpTool(Name = "...")]` values.
 
 The generated tool sends each argument where the endpoint binds it. A binding attribute decides on its own: `[FromRoute]` (or a name in the route template) fills the route, `[FromQuery]` the query string (a `[FromQuery]` object is flattened into `Name=value` pairs), `[FromBody]` the JSON body, `[FromForm]` and file parameters a `multipart/form-data` body (see [File uploads and form posts](#file-uploads-and-form-posts)), and `[AsParameters]` the route and query. Simple values (`int`, `string`, `Guid`, `DateTimeOffset`, enums, ...) without an attribute are query values everywhere. For collections and objects without an attribute, McpIt follows the binding of each kind of endpoint (checked against ASP.NET Core 8 and 10):
 
@@ -1031,7 +1035,7 @@ Not fully yet. The runtime library passes the trim and AOT analyzers, but genera
 **Which .NET versions and MCP clients are supported?**
 .NET 8, 9 and 10. Any client that speaks MCP over Streamable HTTP, for example Claude Code, VS Code with GitHub Copilot, and Cursor.
 
-More questions (authentication, minimal APIs, output size, versioning): [docs/faq.md](https://github.com/norequest/McpIt/blob/main/docs/faq.md). Comparison with alternatives: [docs/comparison.md](https://github.com/norequest/McpIt/blob/main/docs/comparison.md).
+More questions (authentication, minimal APIs, output size, versioning): [docs/faq.md](https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md). Comparison with alternatives: [docs/comparison.md](https://github.com/tmatiashvili/McpIt/blob/main/docs/comparison.md).
 
 ---
 
@@ -1046,8 +1050,8 @@ More questions (authentication, minimal APIs, output size, versioning): [docs/fa
 ## Links
 
 - NuGet: [`McpIt`](https://www.nuget.org/packages/McpIt) · [`McpIt.Abstractions`](https://www.nuget.org/packages/McpIt.Abstractions) · [`McpIt.TokenReport.Tool`](https://www.nuget.org/packages/McpIt.TokenReport.Tool)
-- Repository: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
-- Docs: [FAQ](https://github.com/norequest/McpIt/blob/main/docs/faq.md) · [Comparison with alternatives](https://github.com/norequest/McpIt/blob/main/docs/comparison.md) · [`llms.txt`](https://github.com/norequest/McpIt/blob/main/llms.txt) · [`llms-full.txt`](https://github.com/norequest/McpIt/blob/main/llms-full.txt) · [Changelog](https://github.com/norequest/McpIt/blob/main/CHANGELOG.md)
+- Repository: [github.com/tmatiashvili/McpIt](https://github.com/tmatiashvili/McpIt)
+- Docs: [FAQ](https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md) · [Comparison with alternatives](https://github.com/tmatiashvili/McpIt/blob/main/docs/comparison.md) · [`llms.txt`](https://github.com/tmatiashvili/McpIt/blob/main/llms.txt) · [`llms-full.txt`](https://github.com/tmatiashvili/McpIt/blob/main/llms-full.txt) · [Changelog](https://github.com/tmatiashvili/McpIt/blob/main/CHANGELOG.md)
 - Official MCP C# SDK: [`ModelContextProtocol`](https://www.nuget.org/packages/ModelContextProtocol) · [modelcontextprotocol/csharp-sdk](https://github.com/modelcontextprotocol/csharp-sdk)
 
 ## License

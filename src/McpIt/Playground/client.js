@@ -22,7 +22,7 @@ function createMcpClient(path) {
         return message.result;
     }
 
-    async function readStream(body, id) {
+    async function readStream(body, id, session) {
         if (!body) throw new Error("Missing MCP event stream.");
         const reader = body.getReader();
         const decoder = new TextDecoder();
@@ -43,6 +43,8 @@ function createMcpClient(path) {
                         data = [];
                         if (!text.trim()) continue;
                         const message = JSON.parse(text);
+                        if (message?.jsonrpc === "2.0" && message.method === "notifications/tools/list_changed" &&
+                            !("id" in message)) session.listChanged = true;
                         if (message?.id === id && !("method" in message)) return result(message, id);
                     } else if (line === "data" || line.startsWith("data:")) {
                         data.push(line.slice(5).replace(/^ /, ""));
@@ -79,7 +81,7 @@ function createMcpClient(path) {
         if (id === undefined) return;
         if (method === "initialize") session.id = response.headers.get("Mcp-Session-Id");
         const type = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
-        if (type === "text/event-stream") return readStream(response.body, id);
+        if (type === "text/event-stream") return readStream(response.body, id, session);
         if (type === "application/json") return result(await response.json(), id);
         throw new Error(`Unexpected MCP response type: ${type || "missing Content-Type"}.`);
     }
@@ -110,6 +112,7 @@ function createMcpClient(path) {
     }
 
     return {
+        get listChanged() { return current?.listChanged === true; },
         async list(signal) {
             const session = await connect(signal);
             const tools = [];
@@ -125,6 +128,7 @@ function createMcpClient(path) {
                     throw new Error("Invalid or repeated MCP pagination cursor.");
                 seen.add(cursor);
             } while (true);
+            session.listChanged = false;
             return tools;
         },
         async call(name, args, signal) {

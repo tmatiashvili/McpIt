@@ -50,6 +50,10 @@ public sealed class McpToolGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(controllerModels, static (spc, model) =>
         {
+            if (model.AmbiguousRoute && model.Location is { } routeLocation)
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    Diagnostics.AmbiguousActionRoute, routeLocation.ToLocation(), model.ToolName, model.RouteTemplate));
+
             if (!model.HasDescription && model.Location is { } loc)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(

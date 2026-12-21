@@ -2,7 +2,7 @@
   "name": "mcpit",
   "owner": {
     "name": "Tornike Matiashvili",
-    "url": "https://github.com/norequest"
+    "url": "https://github.com/tmatiashvili"
   },
   "metadata": {
     "description": "Agent skills for McpIt: expose ASP.NET Core Web APIs to AI agents as MCP tools."
@@ -15,8 +15,8 @@
       "strict": false,
       "version": "1.9.0",
       "license": "MIT",
-      "homepage": "https://github.com/norequest/McpIt",
-      "repository": "https://github.com/norequest/McpIt",
+      "homepage": "https://github.com/tmatiashvili/McpIt",
+      "repository": "https://github.com/tmatiashvili/McpIt",
       "keywords": ["mcp", "aspnetcore", "dotnet", "csharp", "model-context-protocol"],
       "category": "development",
       "skills": ["./skills/mcpit"]

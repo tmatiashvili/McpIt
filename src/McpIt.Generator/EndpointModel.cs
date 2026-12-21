@@ -20,7 +20,7 @@ public sealed record ParameterModel(
     // non-null when MVC treats the parameter as optional (issue #16), so the MCP SDK leaves it
     // out of "required" and accepts a call without it. Null for a required parameter.
     string? DefaultValue = null,
-    // Query-string key when it differs from Name ([FromQuery(Name = "...")]), already URL-escaped.
+    // Binding alias when different from Name. Query keys are URL-escaped, route token names are raw.
     string? WireName = null,
     // Non-empty for a complex [FromQuery] or [AsParameters] argument: the members sent as
     // query-string pairs (or route values) instead of a JSON body (issue #15).
@@ -131,7 +131,8 @@ public sealed record EndpointModel(
     bool OpenWorld = false,
     // (#36) Set when one [McpTool] combines ReadOnly = true with AllowDestructive = true or
     // Destructive = true; the MCPGEN009 detail text. Null otherwise.
-    string? SafetyConflict = null)
+    string? SafetyConflict = null,
+    bool AmbiguousRoute = false)
 {
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
 

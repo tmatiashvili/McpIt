@@ -14,3 +14,4 @@ MCPGEN006 | McpIt | Warning | [McpToolBody] is ignored because the action alread
 MCPGEN007 | McpIt | Info | MCP tool for a POST/PUT/PATCH endpoint sends no request body; add [McpToolBody] if the action reads Request.Body itself.
 MCPGEN008 | McpIt | Info | MCP tool sends a parameter as an inferred JSON body on a GET/DELETE request; add [FromQuery] (or [FromBody] to keep it).
 MCPGEN009 | McpIt | Error | [McpTool] sets ReadOnly = true together with AllowDestructive = true or Destructive = true.
+MCPGEN010 | McpIt | Warning | MCP tool action has multiple route templates.

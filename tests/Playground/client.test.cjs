@@ -74,3 +74,16 @@ test("rejects repeated cursors and mismatched IDs", async () => {
     await assert.rejects(setup((_, json) => json({ tools: [], nextCursor: "x" })).client.list(), /repeated/);
     await assert.rejects(setup(() => Response.json({ jsonrpc: "2.0", id: 999, result: {} })).client.list(), /request ID/);
 });
+
+test("coalesces list_changed events until a successful inventory refresh", async () => {
+    const { client } = setup(({ method, id }, json) => {
+        if (method === "tools/list") return json({ tools: [] });
+        const event = 'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n';
+        return new Response(event.repeat(2) + 'data: {"jsonrpc":"2.0","id":' + id + ',"result":{}}\n\n',
+            { headers: { "Content-Type": "text/event-stream" } });
+    });
+    await client.call("search_tools", {});
+    assert.equal(client.listChanged, true);
+    await client.list();
+    assert.equal(client.listChanged, false);
+});

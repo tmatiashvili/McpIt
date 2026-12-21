@@ -34,6 +34,34 @@ public class ToolResultBinaryTests
         }
     }
 
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 9)]
+    public async Task Oversize_json_is_rejected_before_shaping(bool declared, int bytesRead)
+    {
+        var data = Encoding.UTF8.GetBytes("{\"id\":1,\"other\":42}");
+        var stream = new UnseekableBody(data);
+        var content = new StreamContent(stream);
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json");
+        if (declared)
+            content.Headers.ContentLength = data.Length;
+        var invoker = Invoker(new StubHandler { Content = content }, new McpEndpointsOptions { MaxTextBytes = 8 });
+        var error = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => Call(invoker, new McpToolOutputShape(null, ["id"], null)));
+        Assert.Contains("MaxTextBytes", error.Message);
+        Assert.Equal((long)bytesRead, stream.BytesRead);
+    }
+
+    [Theory]
+    [InlineData("é", 2)]
+    [InlineData("", 0)]
+    [InlineData("unbounded", -1)]
+    public async Task Text_limit_counts_bytes_and_permits_exact_fit(string body, int limit)
+    {
+        var result = await Call(Invoker(Bytes(Encoding.UTF8.GetBytes(body), "text/plain"),
+            new McpEndpointsOptions { MaxTextBytes = limit }));
+        Assert.Equal(body, TextOf(result));
+    }
+
     [Fact]
     public async Task Unknown_size_binary_stops_at_the_first_byte_over_the_limit()
     {

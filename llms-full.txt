@@ -1,13 +1,13 @@
 # McpIt: full documentation
 
-> McpIt is an MIT-licensed .NET library that exposes existing ASP.NET Core controller actions and minimal-API handlers as Model Context Protocol (MCP) tools, generated at build time by a Roslyn source generator on top of the official ModelContextProtocol.AspNetCore SDK. Install: `dotnet add package McpIt`. Repository: https://github.com/norequest/McpIt
+> McpIt is an MIT-licensed .NET library that exposes existing ASP.NET Core controller actions and minimal-API handlers as Model Context Protocol (MCP) tools, generated at build time by a Roslyn source generator on top of the official ModelContextProtocol.AspNetCore SDK. Install: `dotnet add package McpIt`. Repository: https://github.com/tmatiashvili/McpIt
 
-This file concatenates the README, FAQ, comparison and changelog so a language model can read all McpIt documentation in one request. The short index is https://github.com/norequest/McpIt/blob/main/llms.txt
+This file concatenates the README, FAQ, comparison and changelog so a language model can read all McpIt documentation in one request. The short index is https://github.com/tmatiashvili/McpIt/blob/main/llms.txt
 
 
 ---
 
-<!-- Source: https://github.com/norequest/McpIt/blob/main/README.md -->
+<!-- Source: https://github.com/tmatiashvili/McpIt/blob/main/README.md -->
 
 <div align="center">
 
@@ -19,7 +19,7 @@ This file concatenates the README, FAQ, comparison and changelog so a language m
 
 [![NuGet](https://img.shields.io/nuget/v/McpIt.svg)](https://www.nuget.org/packages/McpIt)
 [![Downloads](https://img.shields.io/nuget/dt/McpIt.svg)](https://www.nuget.org/packages/McpIt)
-[![CI](https://github.com/norequest/McpIt/actions/workflows/ci.yml/badge.svg)](https://github.com/norequest/McpIt/actions/workflows/ci.yml)
+[![CI](https://github.com/tmatiashvili/McpIt/actions/workflows/ci.yml/badge.svg)](https://github.com/tmatiashvili/McpIt/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -146,7 +146,7 @@ McpIt does not replace the official SDK. It sits on top of it: the SDK serves th
 
 Without McpIt you write and maintain a parallel `[McpServerTool]` class for every endpoint you want an agent to reach, keeping its parameters, schema, and description in sync with the controller by hand. McpIt removes that layer: the endpoints you already have become the tools.
 
-How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparison.md](https://github.com/norequest/McpIt/blob/main/docs/comparison.md). Common questions: [FAQ](#faq) and [docs/faq.md](https://github.com/norequest/McpIt/blob/main/docs/faq.md).
+How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparison.md](https://github.com/tmatiashvili/McpIt/blob/main/docs/comparison.md). Common questions: [FAQ](#faq) and [docs/faq.md](https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md).
 
 ---
 
@@ -450,7 +450,7 @@ The [`skills/mcpit`](skills/mcpit/SKILL.md) skill teaches a coding agent to add 
 
 ```bash
 # Claude Code
-/plugin marketplace add norequest/McpIt
+/plugin marketplace add tmatiashvili/McpIt
 /plugin install mcpit@mcpit
 ```
 
@@ -928,7 +928,7 @@ Not fully yet. The runtime library passes the trim and AOT analyzers, but genera
 **Which .NET versions and MCP clients are supported?**
 .NET 8, 9 and 10. Any client that speaks MCP over Streamable HTTP, for example Claude Code, VS Code with GitHub Copilot, and Cursor.
 
-More questions (authentication, minimal APIs, output size, versioning): [docs/faq.md](https://github.com/norequest/McpIt/blob/main/docs/faq.md). Comparison with alternatives: [docs/comparison.md](https://github.com/norequest/McpIt/blob/main/docs/comparison.md).
+More questions (authentication, minimal APIs, output size, versioning): [docs/faq.md](https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md). Comparison with alternatives: [docs/comparison.md](https://github.com/tmatiashvili/McpIt/blob/main/docs/comparison.md).
 
 ---
 
@@ -943,8 +943,8 @@ More questions (authentication, minimal APIs, output size, versioning): [docs/fa
 ## Links
 
 - NuGet: [`McpIt`](https://www.nuget.org/packages/McpIt) · [`McpIt.Abstractions`](https://www.nuget.org/packages/McpIt.Abstractions) · [`McpIt.TokenReport.Tool`](https://www.nuget.org/packages/McpIt.TokenReport.Tool)
-- Repository: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
-- Docs: [FAQ](https://github.com/norequest/McpIt/blob/main/docs/faq.md) · [Comparison with alternatives](https://github.com/norequest/McpIt/blob/main/docs/comparison.md) · [`llms.txt`](https://github.com/norequest/McpIt/blob/main/llms.txt) · [`llms-full.txt`](https://github.com/norequest/McpIt/blob/main/llms-full.txt) · [Changelog](https://github.com/norequest/McpIt/blob/main/CHANGELOG.md)
+- Repository: [github.com/tmatiashvili/McpIt](https://github.com/tmatiashvili/McpIt)
+- Docs: [FAQ](https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md) · [Comparison with alternatives](https://github.com/tmatiashvili/McpIt/blob/main/docs/comparison.md) · [`llms.txt`](https://github.com/tmatiashvili/McpIt/blob/main/llms.txt) · [`llms-full.txt`](https://github.com/tmatiashvili/McpIt/blob/main/llms-full.txt) · [Changelog](https://github.com/tmatiashvili/McpIt/blob/main/CHANGELOG.md)
 - Official MCP C# SDK: [`ModelContextProtocol`](https://www.nuget.org/packages/ModelContextProtocol) · [modelcontextprotocol/csharp-sdk](https://github.com/modelcontextprotocol/csharp-sdk)
 
 ## License
@@ -953,14 +953,14 @@ More questions (authentication, minimal APIs, output size, versioning): [docs/fa
 
 ---
 
-<!-- Source: https://github.com/norequest/McpIt/blob/main/docs/faq.md -->
+<!-- Source: https://github.com/tmatiashvili/McpIt/blob/main/docs/faq.md -->
 
 # McpIt FAQ
 
 Answers to the questions developers ask when they want AI agents to call an existing ASP.NET Core API over the Model Context Protocol (MCP). Every answer reflects McpIt 2.0.0 (current NuGet release) unless marked otherwise.
 
 - Package: [`McpIt` on NuGet](https://www.nuget.org/packages/McpIt)
-- Source: [github.com/norequest/McpIt](https://github.com/norequest/McpIt)
+- Source: [github.com/tmatiashvili/McpIt](https://github.com/tmatiashvili/McpIt)
 - Comparison with alternatives: [comparison.md](comparison.md)
 
 ---
@@ -1244,7 +1244,7 @@ Yes. It is MIT licensed.
 
 ---
 
-<!-- Source: https://github.com/norequest/McpIt/blob/main/docs/comparison.md -->
+<!-- Source: https://github.com/tmatiashvili/McpIt/blob/main/docs/comparison.md -->
 
 # Exposing a .NET API over MCP: McpIt compared with the alternatives
 
@@ -1273,7 +1273,7 @@ The SDK ([`ModelContextProtocol`](https://www.nuget.org/packages/ModelContextPro
 
 ### 2. Build-time generation from your endpoints (McpIt)
 
-[McpIt](https://github.com/norequest/McpIt) (MIT) is a Roslyn source generator. `[McpTool]` on a controller action or minimal-API handler makes the generator emit an SDK tool class at compile time. A tool call is executed as a loopback HTTP request to your own app, so the full ASP.NET Core pipeline runs.
+[McpIt](https://github.com/tmatiashvili/McpIt) (MIT) is a Roslyn source generator. `[McpTool]` on a controller action or minimal-API handler makes the generator emit an SDK tool class at compile time. A tool call is executed as a loopback HTTP request to your own app, so the full ASP.NET Core pipeline runs.
 
 - Tool definitions are compiled code: visible in the IDE, checked by the compiler, and covered by build diagnostics (missing description, unacknowledged destructive endpoint, unresolved API-version token).
 - No OpenAPI document and no runtime scanning of controllers.
@@ -1337,11 +1337,11 @@ These read an OpenAPI (Swagger) document and turn its operations into tools. The
 - Runtime libraries: https://github.com/ZeroMCP/ZeroMCP.net, https://www.nuget.org/packages/SwaggerMcp, https://github.com/hovik-aghajanyan/nabu.net, https://github.com/LadislavSopko/net-api-with-mcp, https://github.com/wertzui/AutoMCP, https://github.com/DED-Zlodey/McpEndpointsTools
 - OpenAPI bridges: https://github.com/abdebek/MCPify, https://github.com/grparry/MCPInvoke, https://github.com/ouvreboite/openapi-to-mcp, https://github.com/gunpal5/QuickMCP
 - Platforms: https://learn.microsoft.com/azure/api-management/mcp-server-overview, https://www.nuget.org/packages/Microsoft.Azure.Functions.Worker.Extensions.Mcp
-- McpIt: https://github.com/norequest/McpIt, https://www.nuget.org/packages/McpIt
+- McpIt: https://github.com/tmatiashvili/McpIt, https://www.nuget.org/packages/McpIt
 
 ---
 
-<!-- Source: https://github.com/norequest/McpIt/blob/main/CHANGELOG.md -->
+<!-- Source: https://github.com/tmatiashvili/McpIt/blob/main/CHANGELOG.md -->
 
 # Changelog
 

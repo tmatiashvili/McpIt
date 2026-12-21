@@ -8,6 +8,16 @@ if [[ ${#packages[@]} != 1 || ! -f ${packages[0]} ]]; then
   exit 1
 fi
 
+# Installing the template directory directly bypasses the pack-time version rewrite.
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+source_version=$(sed -n 's|.*<Version>\([^<]*\)</Version>.*|\1|p' "$root/Directory.Build.props")
+for project in "$root"/src/McpIt.Templates/templates/*/*.csproj; do
+  if [[ -z "$source_version" ]] || ! grep -Fq "Include=\"McpIt\" Version=\"$source_version\"" "$project"; then
+    echo "Sync the McpIt reference in $project with Directory.Build.props ($source_version)." >&2
+    exit 1
+  fi
+done
+
 version=${packages[0]##*/McpIt.Templates.}
 version=${version%.nupkg}
 work=$(mktemp -d)

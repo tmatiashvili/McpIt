@@ -19,6 +19,44 @@ internal static class RouteTokens
     private const string ActionNameAttributeFqn = "Microsoft.AspNetCore.Mvc.ActionNameAttribute";
     private const string AreaAttributeFqn = "Microsoft.AspNetCore.Mvc.AreaAttribute";
 
+    private static readonly (string Attr, string Verb)[] VerbAttributes =
+    [
+        ("Microsoft.AspNetCore.Mvc.HttpGetAttribute", "GET"),
+        ("Microsoft.AspNetCore.Mvc.HttpPostAttribute", "POST"),
+        ("Microsoft.AspNetCore.Mvc.HttpPutAttribute", "PUT"),
+        ("Microsoft.AspNetCore.Mvc.HttpDeleteAttribute", "DELETE"),
+        ("Microsoft.AspNetCore.Mvc.HttpPatchAttribute", "PATCH")
+    ];
+
+    // MVC can pair a parameterless HTTP verb attribute with a separate action [Route].
+    // Prefer a template on the verb itself, including an explicitly empty template.
+    internal static (string Verb, string Route, bool Ambiguous) GetVerbAndRoute(IMethodSymbol method, string defaultVerb)
+    {
+        string? verb = null;
+        string? verbRoute = null;
+        string? actionRoute = null;
+        var templates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var attribute in method.GetAttributes())
+        {
+            var name = attribute.AttributeClass?.ToDisplayString();
+            var match = VerbAttributes.FirstOrDefault(v => v.Attr == name);
+            if (match.Attr is null && name != RouteAttributeFqn) continue;
+
+            var template = attribute.ConstructorArguments.Length > 0
+                ? attribute.ConstructorArguments[0].Value as string
+                : null;
+            if (template is not null) templates.Add(template);
+            if (name == RouteAttributeFqn)
+                actionRoute ??= template;
+            else if (verb is null)
+            {
+                verb = match.Verb;
+                verbRoute = template;
+            }
+        }
+        return (verb ?? defaultVerb, verbRoute ?? actionRoute ?? string.Empty, templates.Count > 1);
+    }
+
     /// <summary>
     /// Class-level <c>[Route]</c> template. <c>RouteAttribute</c> is inherited, so a route
     /// declared on a base controller (e.g. <c>[Route("api/[controller]")]</c> on an

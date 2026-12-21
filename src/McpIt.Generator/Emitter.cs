@@ -395,7 +395,7 @@ public static class Emitter
         // Route values: Route-source arguments, plus members of an [AsParameters] argument that
         // are named in the template (#15). Name = token name, Value = C# expression.
         var routeParams = model.Parameters.Where(p => p.Source == ParameterSource.Route)
-            .Select(p => (Name: p.Name, Value: Identifier(p.Name)))
+            .Select(p => (Name: p.WireName ?? p.Name, Value: Identifier(p.Name)))
             .Concat(model.Parameters.Where(p => p.IsFlattened)
                 .SelectMany(p => p.Members.Where(m => m.IsRoute).Select(m => (Name: m.Key, Value: Identifier(p.Name) + m.Access))))
             .ToList();

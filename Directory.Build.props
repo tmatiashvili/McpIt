@@ -9,8 +9,8 @@
     <Copyright>Copyright (c) 2026 Tornike Matiashvili</Copyright>
 
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/norequest/McpIt</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/norequest/McpIt</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/tmatiashvili/McpIt</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/tmatiashvili/McpIt</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>icon.png</PackageIcon>

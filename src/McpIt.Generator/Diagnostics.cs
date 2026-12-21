@@ -84,4 +84,12 @@ public static class Diagnostics
         category: "McpIt",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor AmbiguousActionRoute = new(
+        id: "MCPGEN010",
+        title: "MCP tool action has multiple route templates",
+        messageFormat: "MCP tool '{0}' has multiple action route templates and will call '{1}'. Use a separate action per tool to select a single route.",
+        category: "McpIt",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 }

@@ -134,6 +134,13 @@ public sealed class McpEndpointsOptions
     public int MaxErrorBodyLength { get; set; } = 2000;
 
     /// <summary>
+    /// Maximum bytes read for successful text and JSON answers from generated tools, before
+    /// output shaping. Defaults to 8 MiB. Zero permits only empty bodies. A negative value
+    /// disables this limit but still respects HttpClient.MaxResponseContentBufferSize.
+    /// </summary>
+    public int MaxTextBytes { get; set; } = 8 * 1024 * 1024;
+
+    /// <summary>
     /// Largest binary answer, in bytes, a generated tool returns to the agent. Default 1 MiB
     /// (1,048,576 bytes).
     /// <para>

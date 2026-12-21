@@ -34,6 +34,16 @@ dotnet add package McpIt
 
 ## 30-second example
 
+To use XML summaries as tool descriptions, enable XML documentation in your project file.
+
+```xml
+<PropertyGroup>
+  <GenerateDocumentationFile>true</GenerateDocumentationFile>
+</PropertyGroup>
+```
+
+You can also use `[Description]` on individual actions. For a runnable example, see the [SampleApi walkthrough](samples/SampleApi/README.md).
+
 `Program.cs`:
 
 ```csharp
@@ -449,7 +459,7 @@ For other agents, copy the `skills/mcpit` folder into the agent's skills directo
 
 ## Token report tool
 
-`mcp-token-report` is an offline analyzer that shows how many tokens your `tools/list` surface spends in the model's context. AI agents load every tool's name, description, and input schema before the user asks anything, so a large tool surface is a real, recurring context cost. The tool reads a running MCP server or a saved `tools/list` JSON file, reports per-tool and total token counts, and can gate a build with `--budget`. It is fully offline and deterministic, so it is safe in CI.
+`mcp-token-report` is an offline analyzer that shows how many tokens your `tools/list` surface spends in the model's context. AI agents load every tool's name, description, and input schema before the user asks anything, so a large tool surface is a real, recurring context cost. The tool reads a running MCP server or a saved `tools/list` JSON file, reports per-tool and total token counts, and can gate a build with `--budget`. For reproducible offline checks, pass a complete saved inventory. Live checks connect to the server and follow all pages. Invalid or incomplete inventories fail the check.
 
 ```bash
 dotnet tool install -g McpIt.TokenReport.Tool

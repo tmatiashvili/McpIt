@@ -309,7 +309,7 @@ public static partial class ParameterClassifier
         return enumerable is not null && IsSimpleScalar(enumerable.TypeArguments[0]);
     }
 
-    private static string Identifier(string name) =>
+    internal static string Identifier(string name) =>
         Microsoft.CodeAnalysis.CSharp.SyntaxFacts.GetKeywordKind(name) != Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
             ? "@" + name
             : name;

@@ -116,14 +116,14 @@ public static class McpToolResults
     private static CallToolResult Binary(McpEndpointResponse response, McpEndpointsOptions options)
     {
         var mediaType = response.MediaType ?? "application/octet-stream";
-        var length = response.Body.Length;
+        var length = response.OmittedBinarySize ?? response.Body.Length;
 
         if (length == 0)
             return Text(string.Empty);
 
         if (length > options.MaxBinaryBytes)
             return Text(
-                "Binary response not returned: " + mediaType + ", " + FormatSize(length) +
+                "Binary response not returned: " + mediaType + ", " + (response.Truncated ? "at least " : "") + FormatSize(length) +
                 ", over the McpEndpointsOptions.MaxBinaryBytes limit of " + FormatSize(Math.Max(0, options.MaxBinaryBytes)) + ".");
 
         ContentBlock block;
@@ -182,11 +182,16 @@ public static class McpToolResults
     private static string DescribeBody(McpEndpointResponse response, int maxLength)
     {
         if (response.Text is null)
-            return response.Body.Length == 0
+        {
+            var length = response.OmittedBinarySize ?? response.Body.Length;
+            return length == 0
                 ? string.Empty
-                : "[binary " + (response.MediaType ?? "content") + ", " + FormatSize(response.Body.Length) + "]";
+                : "[binary " + (response.MediaType ?? "content") + ", " + (response.Truncated ? "at least " : "") + FormatSize(length) + "]";
+        }
 
         var text = response.Text.Trim();
+        if (response.Truncated)
+            return text.Substring(0, Math.Min(text.Length, maxLength)) + "... (truncated)";
         if (maxLength < 0 || text.Length <= maxLength)
             return text;
         return text.Substring(0, maxLength) + "... (truncated, " +

@@ -30,34 +30,43 @@ public static class ToolListParser
 
         var result = new List<ToolDescriptor>();
 
-        if (!TryFindToolsArray(root, out var toolsElement))
+        if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _))
+            throw new JsonException("Expected a successful tools/list response.");
+
+        var payload = root.TryGetProperty("result", out var nested) ? nested : root;
+        if (payload.ValueKind != JsonValueKind.Object ||
+            !payload.TryGetProperty("tools", out var toolsElement) ||
+            toolsElement.ValueKind != JsonValueKind.Array)
+            throw new JsonException("Expected a tools array.");
+
+        if (payload.TryGetProperty("nextCursor", out var cursor) && cursor.ValueKind != JsonValueKind.Null)
         {
-            return result;
+            throw new JsonException("Incomplete tool list. Merge all pages or query the live URL.");
         }
 
         foreach (var toolElement in toolsElement.EnumerateArray())
         {
-            if (toolElement.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
+            if (toolElement.ValueKind != JsonValueKind.Object ||
+                !toolElement.TryGetProperty("name", out var nameElement) ||
+                nameElement.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(nameElement.GetString()))
+                throw new JsonException($"Expected a tool with a name at index {result.Count}.");
 
-            var name = toolElement.TryGetProperty("name", out var nameElement) &&
-                       nameElement.ValueKind == JsonValueKind.String
-                ? nameElement.GetString() ?? string.Empty
-                : string.Empty;
+            var name = nameElement.GetString()!;
 
             string? description = null;
-            if (toolElement.TryGetProperty("description", out var descElement) &&
-                descElement.ValueKind == JsonValueKind.String)
+            if (toolElement.TryGetProperty("description", out var descElement))
             {
+                if (descElement.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                    throw new JsonException($"Invalid description for {name}.");
                 description = descElement.GetString();
             }
 
             var schemaJson = "{}";
-            if (toolElement.TryGetProperty("inputSchema", out var schemaElement) &&
-                schemaElement.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined)
+            if (toolElement.TryGetProperty("inputSchema", out var schemaElement))
             {
+                if (schemaElement.ValueKind != JsonValueKind.Object)
+                    throw new JsonException($"Invalid inputSchema for {name}.");
                 schemaJson = JsonSerializer.Serialize(schemaElement, CompactOptions);
             }
 
@@ -65,35 +74,5 @@ public static class ToolListParser
         }
 
         return result;
-    }
-
-    /// <summary>
-    /// Locates the <c>tools</c> array, supporting both a bare <c>{ "tools": [...] }</c> document
-    /// and a full MCP response <c>{ "result": { "tools": [...] } }</c>.
-    /// </summary>
-    private static bool TryFindToolsArray(JsonElement root, out JsonElement toolsElement)
-    {
-        toolsElement = default;
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-
-        if (root.TryGetProperty("tools", out var direct) && direct.ValueKind == JsonValueKind.Array)
-        {
-            toolsElement = direct;
-            return true;
-        }
-
-        if (root.TryGetProperty("result", out var resultElement) &&
-            resultElement.ValueKind == JsonValueKind.Object &&
-            resultElement.TryGetProperty("tools", out var nested) &&
-            nested.ValueKind == JsonValueKind.Array)
-        {
-            toolsElement = nested;
-            return true;
-        }
-
-        return false;
     }
 }

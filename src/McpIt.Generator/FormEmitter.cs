@@ -26,7 +26,7 @@ internal static class FormEmitter
 
         var sb = new StringBuilder("(object?)new global::McpIt.McpFormBody()");
         foreach (var p in model.Parameters.Where(p => p.Source == ParameterSource.Form))
-            AppendParts(sb, p.FormParts, p.Name, keyVariable: null, level: 1);
+            AppendParts(sb, p.FormParts, ParameterClassifier.Identifier(p.Name), keyVariable: null, level: 1);
         return sb.ToString();
     }
 

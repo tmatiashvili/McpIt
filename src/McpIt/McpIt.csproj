@@ -17,6 +17,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <!-- Flows transitively to consumers: provides AddMcpServer/MapMcp and the
          ModelContextProtocol.Server attributes the generated tools reference. -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
   </ItemGroup>
 

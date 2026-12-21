@@ -105,7 +105,7 @@ internal sealed class McpToolSearchSessions
         if (set is null)
             return false;
 
-        var changed = false;
+        var eligible = new List<string>(Math.Min(found.Count, _max));
         // Least important first, so the best match ends up most recently found and is the last
         // to be evicted when a search returns more tools than the bound.
         for (var i = found.Count - 1; i >= 0; i--)
@@ -113,9 +113,9 @@ internal sealed class McpToolSearchSessions
             var name = found[i];
             if (!_discoverable.Contains(name) || !isRegistered(name))
                 continue;
-            changed |= set.Touch(name);
+            eligible.Add(name);
         }
-        return changed;
+        return set.Apply(eligible);
     }
 
     /// <summary>The session's discovered tools, or null when the session is not tracked.</summary>
@@ -128,26 +128,34 @@ internal sealed class McpToolSearchSessions
         private readonly LinkedList<string> _order = new();
         private readonly Dictionary<string, LinkedListNode<string>> _nodes = new(StringComparer.Ordinal);
 
-        // Marks the tool as most recently found. True when it was not in the set before.
-        internal bool Touch(string name)
+        // Publish one complete search to readers. Ignore transient evictions when an
+        // oversized search ends with the same tools that were visible before it.
+        internal bool Apply(List<string> names)
         {
+            if (names.Count == 0)
+                return false;
+
             lock (_order)
             {
-                if (_nodes.TryGetValue(name, out var node))
+                var before = new HashSet<string>(_order, StringComparer.Ordinal);
+                foreach (var name in names)
                 {
-                    _order.Remove(node);
-                    _order.AddFirst(node);
-                    return false;
-                }
+                    if (_nodes.TryGetValue(name, out var node))
+                    {
+                        _order.Remove(node);
+                        _order.AddFirst(node);
+                        continue;
+                    }
 
-                _nodes[name] = _order.AddFirst(name);
-                if (_order.Count > max)
-                {
-                    var last = _order.Last!;
-                    _order.RemoveLast();
-                    _nodes.Remove(last.Value);
+                    _nodes[name] = _order.AddFirst(name);
+                    if (_order.Count > max)
+                    {
+                        var last = _order.Last!;
+                        _order.RemoveLast();
+                        _nodes.Remove(last.Value);
+                    }
                 }
-                return true;
+                return !before.SetEquals(_nodes.Keys);
             }
         }
 

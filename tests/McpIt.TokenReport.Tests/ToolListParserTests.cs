@@ -58,9 +58,8 @@ public class ToolListParserTests
     }
 
     [Fact]
-    public void Parse_ReturnsEmpty_WhenNoToolsArray()
+    public void Parse_AllowsExplicitlyEmptyInventory()
     {
-        Assert.Empty(ToolListParser.Parse("{}"));
         Assert.Empty(ToolListParser.Parse("{ \"tools\": [] }"));
     }
 
@@ -87,4 +86,15 @@ public class ToolListParserTests
         var tools = ToolListParser.Parse(json);
         Assert.Equal(new[] { "a", "b", "c" }, tools.Select(t => t.Name).ToArray());
     }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"error":{"code":-32601}}""")]
+    [InlineData("""{"tools":null}""")]
+    [InlineData("""{"tools":[{"name":"valid"},42]}""")]
+    [InlineData("""{"tools":[{"name":" "}]}""")]
+    [InlineData("""{"tools":[{"name":"x","inputSchema":false}]}""")]
+    [InlineData("""{"result":{"tools":[],"nextCursor":"more"}}""")]
+    public void Parse_RejectsInvalidOrPartialInventory(string json)
+        => Assert.Throws<System.Text.Json.JsonException>(() => ToolListParser.Parse(json));
 }

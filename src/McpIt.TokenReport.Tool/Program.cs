@@ -1,5 +1,3 @@
-using System.Net.Http;
-using System.Text;
 using McpIt.TokenReport;
 
 const string usage = """
@@ -53,7 +51,7 @@ for (var i = 1; i < args.Length; i++)
     }
 }
 
-string json;
+IReadOnlyList<ToolDescriptor> tools;
 var isUrl = source.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
          || source.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
@@ -61,7 +59,9 @@ if (isUrl)
 {
     try
     {
-        json = await FetchToolsListAsync(source);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var http = new HttpClient();
+        tools = await LiveInventory.ReadAsync(new Uri(source), http, timeout.Token);
     }
     catch (Exception ex)
     {
@@ -79,24 +79,18 @@ else
 
     try
     {
-        json = File.ReadAllText(source);
+        tools = ToolListParser.Parse(File.ReadAllText(source));
+    }
+    catch (System.Text.Json.JsonException ex)
+    {
+        Console.Error.WriteLine($"error: invalid tools/list: {ex.Message}");
+        return 1;
     }
     catch (IOException ex)
     {
         Console.Error.WriteLine($"error: could not read file: {ex.Message}");
         return 1;
     }
-}
-
-IReadOnlyList<ToolDescriptor> tools;
-try
-{
-    tools = ToolListParser.Parse(json);
-}
-catch (System.Text.Json.JsonException ex)
-{
-    Console.Error.WriteLine($"error: invalid JSON: {ex.Message}");
-    return 1;
 }
 
 var report = TokenReporter.Analyze(tools, new HeuristicTokenizer());
@@ -111,37 +105,3 @@ if (TokenReporter.ExceedsBudget(report, budget))
 }
 
 return 0;
-
-// Queries a running MCP server for its tool list and returns the JSON payload.
-// Handles both a plain JSON response and a Server-Sent-Events (text/event-stream) response.
-static async Task<string> FetchToolsListAsync(string url)
-{
-    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-    using var request = new HttpRequestMessage(HttpMethod.Post, url);
-    request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
-    request.Content = new StringContent(
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
-        Encoding.UTF8,
-        "application/json");
-
-    using var response = await http.SendAsync(request);
-    response.EnsureSuccessStatusCode();
-    var body = await response.Content.ReadAsStringAsync();
-    return ExtractJsonPayload(body);
-}
-
-// SSE bodies look like "event: message\ndata: {json}\n\n"; pull the JSON out of the data line(s).
-static string ExtractJsonPayload(string body)
-{
-    if (body.TrimStart().StartsWith('{'))
-        return body;
-
-    var sb = new StringBuilder();
-    foreach (var rawLine in body.Split('\n'))
-    {
-        var line = rawLine.TrimEnd('\r');
-        if (line.StartsWith("data:", StringComparison.Ordinal))
-            sb.Append(line.Substring("data:".Length).TrimStart());
-    }
-    return sb.ToString();
-}

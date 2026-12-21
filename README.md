@@ -185,7 +185,7 @@ How McpIt compares with other ways to expose a .NET API over MCP: [docs/comparis
 - **Tool `Title`.** `[McpTool(Title = "Friendly Name")]` sets the MCP tool `title` field that clients may show in their UI instead of the raw tool name. Without it, McpIt derives a title from the method name, minus a trailing `Async` on `Task`/`ValueTask`-returning methods (inline-lambda tools get an empty title).
 - **OpenTelemetry spans.** McpIt emits spans from an `ActivitySource` named `"McpIt"` around every loopback call. Wire any OTel exporter with `.AddSource("McpIt")`; no extra packages needed.
 - **Source-generated body serialization.** Provide a `JsonSerializerContext` via `AddMcpEndpoints(o => o.SerializerOptions = ...)` to serialize request bodies without reflection at runtime. Omitting it falls back to reflective serialization. See [Native AOT](#native-aot) for what is and is not AOT-safe.
-- **Token-cost report.** The `mcp-token-report` tool measures what your tool list costs the model and can fail a CI build over a budget (see below).
+- **Token-cost report.** The `mcp-token-report` tool measures what your tool list costs the model and can [compare schemas and token budgets](#tool-schema-snapshots-and-token-budgets) against a saved baseline.
 
 ---
 
@@ -469,7 +469,32 @@ mcp-token-report http://localhost:5199/mcp --markdown # Markdown table for CI ar
 mcp-token-report http://localhost:5199/mcp --budget 2000   # exit 1 if over budget
 ```
 
-Token counts use an offline heuristic tokenizer (estimates, not exact billing): ideal for comparing tools and catching bloat.
+### Tool schema snapshots and token budgets
+
+Save an approved inventory once and commit the JSON file alongside your API. Use the same server configuration and permissions when you compare revisions.
+
+```bash
+mcp-token-report http://localhost:5199/mcp --snapshot tools.baseline.json
+```
+
+In CI, compare a running endpoint or a complete saved `tools/list` response against that file.
+
+```bash
+mcp-token-report tools.current.json --baseline tools.baseline.json \
+  --budget 2000 --max-increase 50 --fail-on-schema-change --markdown
+```
+
+The report shows each changed tool and the net change across the inventory. Omit the three checks to review changes without blocking CI. A failed check exits with code 1.
+
+| Check | When it fails |
+| --- | --- |
+| `--budget 2000` | The current total exceeds 2,000 estimated tokens. |
+| `--max-increase 50` | The current total exceeds the baseline by more than 50 tokens. Savings on one tool can offset growth on another. |
+| `--fail-on-schema-change` | A tool was added or removed, or an input or output schema changed. Editing only a tool description passes this check. |
+
+Both relative checks require `--baseline`. The schema check detects structural differences, including compatible additions. Object key order and tool order are ignored. Array order is preserved. Token estimates cover tool names, descriptions and input schemas. Output schemas are tracked separately and can change without affecting the estimate.
+
+Snapshots use versioned JSON with stable ordering. To review an update, use `--baseline tools.baseline.json --snapshot candidate.json`, inspect the diff, then replace the baseline after approval. The CLI writes the candidate only after all requested checks pass.
 
 ---
 

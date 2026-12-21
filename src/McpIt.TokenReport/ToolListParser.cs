@@ -25,7 +25,7 @@ public static class ToolListParser
     {
         ArgumentNullException.ThrowIfNull(toolsListJson);
 
-        using var document = JsonDocument.Parse(toolsListJson);
+        using var document = JsonDocument.Parse(toolsListJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
         var root = document.RootElement;
 
         var result = new List<ToolDescriptor>();
@@ -44,6 +44,12 @@ public static class ToolListParser
             throw new JsonException("Incomplete tool list. Merge all pages or query the live URL.");
         }
 
+        var snapshot = payload.TryGetProperty("snapshotVersion", out var version);
+        if (snapshot && (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) ||
+            number != ToolSnapshot.Version))
+            throw new JsonException("Unsupported snapshotVersion.");
+
+        var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var toolElement in toolsElement.EnumerateArray())
         {
             if (toolElement.ValueKind != JsonValueKind.Object ||
@@ -53,6 +59,9 @@ public static class ToolListParser
                 throw new JsonException($"Expected a tool with a name at index {result.Count}.");
 
             var name = nameElement.GetString()!;
+
+            if (!names.Add(name))
+                throw new JsonException($"Duplicate tool name '{name}'.");
 
             string? description = null;
             if (toolElement.TryGetProperty("description", out var descElement))
@@ -69,8 +78,19 @@ public static class ToolListParser
                     throw new JsonException($"Invalid inputSchema for {name}.");
                 schemaJson = JsonSerializer.Serialize(schemaElement, CompactOptions);
             }
+            else if (snapshot)
+                throw new JsonException($"Missing inputSchema for {name}.");
 
-            result.Add(new ToolDescriptor(name, description, schemaJson));
+            string? output = null;
+            if (toolElement.TryGetProperty("outputSchema", out var outputElement) &&
+                outputElement.ValueKind != JsonValueKind.Null)
+            {
+                if (outputElement.ValueKind != JsonValueKind.Object)
+                    throw new JsonException($"Invalid outputSchema for {name}.");
+                output = JsonSerializer.Serialize(outputElement, CompactOptions);
+            }
+
+            result.Add(new ToolDescriptor(name, description, schemaJson) { OutputSchemaJson = output });
         }
 
         return result;

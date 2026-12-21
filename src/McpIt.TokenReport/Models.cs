@@ -6,7 +6,11 @@ namespace McpIt.TokenReport;
 /// <param name="Name">The tool name (the model pays tokens for this).</param>
 /// <param name="Description">The optional human/LLM-facing description.</param>
 /// <param name="InputSchemaJson">The tool's JSON Schema, serialized as a compact JSON string.</param>
-public sealed record ToolDescriptor(string Name, string? Description, string InputSchemaJson);
+public sealed record ToolDescriptor(string Name, string? Description, string InputSchemaJson)
+{
+    /// <summary>Optional JSON schema for the tool's structured output.</summary>
+    public string? OutputSchemaJson { get; init; }
+}
 
 /// <summary>
 /// The per-tool token cost breakdown produced by <see cref="TokenReporter"/>.

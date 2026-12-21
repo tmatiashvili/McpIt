@@ -12,6 +12,8 @@ public class LiveInventoryTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var http = new HttpClient(new Server());
         var tools = await LiveInventory.ReadAsync(new Uri("https://example.test/mcp"), http, timeout.Token);
+        Assert.Null(tools[0].OutputSchemaJson);
+        Assert.Equal("""{"type":"object"}""", tools[1].OutputSchemaJson);
         Assert.Equal(new[] { "first", "second" }, tools.Select(t => t.Name));
     }
 
@@ -65,7 +67,7 @@ public class LiveInventoryTests
             var second = rpc.TryGetProperty("params", out var args) &&
                          args.TryGetProperty("cursor", out var cursor) && cursor.GetString() == "more";
             var page = second
-                ? """{"tools":[{"name":"second","inputSchema":{"type":"object"}}]}"""
+                ? """{"tools":[{"name":"second","inputSchema":{"type":"object"},"outputSchema":{"type":"object"}}]}"""
                 : """{"tools":[{"name":"first","inputSchema":{"type":"object"}}],"nextCursor":"more"}""";
             var data = $$"""{"jsonrpc":"2.0","id":{{id.GetRawText()}},"result":{{page}}}""";
             return new HttpResponseMessage(HttpStatusCode.OK)

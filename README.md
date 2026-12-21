@@ -32,6 +32,24 @@ dotnet add package McpIt
 
 `McpIt` brings in the official MCP SDK transitively, so you do not need to add `ModelContextProtocol.AspNetCore` yourself. The `[McpTool]`, `[McpToolOutput]` and `[McpToolBody]` attributes ship in the small `McpIt.Abstractions` package, which also comes in transitively.
 
+## Start a new project
+
+Install the project templates once, then create a Minimal API.
+
+```bash
+dotnet new install McpIt.Templates
+dotnet new mcpit-api -n OrdersApi
+dotnet run --project OrdersApi
+```
+
+Open [the local playground](http://localhost:5000/mcp/playground), connect and run `getOrder` with `{"id":7}`. Compare the result with [the HTTP endpoint](http://localhost:5000/orders/7).
+
+For a controller-based API, use `dotnet new mcpit-mvc -n OrdersApi` instead. Run the same command to start the app and try `{"id":42}` in the playground. The controller serves [the sample order](http://localhost:5000/api/orders/42).
+
+Both templates default to .NET 10. Pass `--framework net8.0` or `-F net9.0` to target an earlier version. Each app serves MCP at `/mcp` and enables the playground only in Development. The samples allow anonymous access.
+
+To try the templates from a source checkout before publication, run `dotnet new install ./src/McpIt.Templates/templates` at the repository root, then create your app outside the repository.
+
 ## 30-second example
 
 To use XML summaries as tool descriptions, enable XML documentation in your project file.

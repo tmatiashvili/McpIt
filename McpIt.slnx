@@ -9,6 +9,7 @@
   <Folder Name="/src/">
     <Project Path="src/McpIt.Abstractions/McpIt.Abstractions.csproj" />
     <Project Path="src/McpIt.Generator/McpIt.Generator.csproj" />
+    <Project Path="src/McpIt.Templates/McpIt.Templates.csproj" />
     <Project Path="src/McpIt.TokenReport.Tool/McpIt.TokenReport.Tool.csproj" />
     <Project Path="src/McpIt.TokenReport/McpIt.TokenReport.csproj" />
     <Project Path="src/McpIt/McpIt.csproj" />

@@ -11,8 +11,8 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           # Install each runtime for multi-target tests.
           dotnet-version: |
@@ -28,8 +28,8 @@ jobs:
     # IL2xxx/IL3xxx diagnostic (#26). Required before publishing.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
       - name: Install the native AOT toolchain
@@ -42,8 +42,8 @@ jobs:
       matrix:
         sdk: [8, 9, 10]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
             ${{ matrix.sdk }}.0.x
@@ -59,8 +59,8 @@ jobs:
       contents: write   # create the GitHub release after the NuGet push
       id-token: write   # NuGet trusted publishing: lets the job request a GitHub OIDC token
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 

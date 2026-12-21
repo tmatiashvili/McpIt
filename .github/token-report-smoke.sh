@@ -40,3 +40,9 @@ expect_failure before.json --max-increase 5
 expect_failure before.json --fail-on-schema-change
 expect_failure before.json --baseline baseline.json --snapshot ./baseline.json
 cmp baseline.json copy.json
+expect_failure before.json --fail-on-breaking-change
+report verbose.json --baseline baseline.json --fail-on-breaking-change
+echo '{"tools":[]}' > empty.json
+expect_failure empty.json --baseline baseline.json --json --fail-on-breaking-change --snapshot blocked.json
+grep -q '"breakingChanges":\[{' stdout.log
+test ! -e blocked.json

@@ -3,6 +3,13 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Export all generated tools from trusted projects with `mcpit catalog export` and review contract and metadata changes with `mcpit catalog diff`.
+- Detect potential breaking tool changes with `--fail-on-breaking-change` in catalog diffs and baseline token reports. Use `--json` for machine-readable reports.
+
 ## [2.5.1] - 2026-12-21
 
 ### Fixed

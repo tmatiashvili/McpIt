@@ -23,6 +23,9 @@ public sealed class ToolComparison
     /// <summary>Includes added and removed tools, but excludes description-only changes.</summary>
     public bool HasSchemaChanges { get; private set; }
 
+    /// <summary>Detected contract incompatibilities in tool name order.</summary>
+    public IReadOnlyList<BreakingChange> BreakingChanges { get; private init; } = [];
+
     public static ToolComparison Compare(IEnumerable<ToolDescriptor> baseline,
         IEnumerable<ToolDescriptor> current, ITokenizer tokenizer)
     {
@@ -36,7 +39,10 @@ public sealed class ToolComparison
         var latest = TokenReporter.Analyze(after.Values, tokenizer);
         var oldCosts = previous.Tools.ToDictionary(t => t.Name, t => t.TotalTokens, StringComparer.Ordinal);
         var newCosts = latest.Tools.ToDictionary(t => t.Name, t => t.TotalTokens, StringComparer.Ordinal);
-        var result = new ToolComparison(previous.TotalTokens, latest.TotalTokens);
+        var result = new ToolComparison(previous.TotalTokens, latest.TotalTokens)
+        {
+            BreakingChanges = BreakingChangeDetector.Compare(before.Values, after.Values)
+        };
 
         foreach (var name in before.Keys.Union(after.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
@@ -112,6 +118,12 @@ public sealed class ToolComparison
         return path.Length == 0 ? "" : " " + path;
     }
 
+    /// <summary>Renders token totals, changed tools and compatibility findings for automation.</summary>
+    public string RenderJson() => JsonSerializer.Serialize(new
+    {
+        BaselineTokens, CurrentTokens, Delta, HasSchemaChanges, BreakingChanges, Tools = _rows
+    }, JsonSerializerOptions.Web);
+
     public string Render(bool markdown)
     {
         static string Signed(int value) => value.ToString("+0;-0;0", CultureInfo.InvariantCulture);
@@ -132,6 +144,19 @@ public sealed class ToolComparison
                 text.Append(CultureInfo.InvariantCulture, $"| {name} | {row.Before} | {row.After} | {delta} | {changes} |\n");
             else
                 text.Append(CultureInfo.InvariantCulture, $"{name}  {row.Before}  {row.After}  {delta}  {changes}\n");
+        }
+        if (BreakingChanges.Count > 0)
+        {
+            text.Append(markdown
+                ? "\n### Breaking changes\n\n| Tool | Path | Reason |\n| --- | --- | --- |\n"
+                : "\nBreaking changes\nTool  Path  Reason\n");
+            foreach (var change in BreakingChanges)
+            {
+                var tool = Cell(change.Tool, markdown);
+                var path = Cell(change.Path, markdown);
+                var reason = Cell(change.Reason, markdown);
+                text.Append(markdown ? $"| {tool} | {path} | {reason} |\n" : $"{tool}  {path}  {reason}\n");
+            }
         }
         return text.ToString();
     }

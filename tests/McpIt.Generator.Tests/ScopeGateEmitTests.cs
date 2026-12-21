@@ -77,6 +77,15 @@ public class ScopeGateEmitTests
     // -------------------------------------------------------------------------
 
     [Fact]
+    public void CatalogExport_OnlyScopedToolsCarryScopeMetadata()
+    {
+        Assert.Contains("internal const string RequiredScope = \"orders.read\";",
+            GeneratorTestHarness.Run(ControllerSource("orders.read")).AllGeneratedSource);
+        Assert.DoesNotContain("internal const string RequiredScope",
+            GeneratorTestHarness.Run(ControllerSourceNoScope).AllGeneratedSource);
+    }
+
+    [Fact]
     public void ScopedTool_Controller_InjectsHttpContextAccessorParam()
     {
         var result = GeneratorTestHarness.Run(ControllerSource("read"));

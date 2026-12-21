@@ -1,22 +1,25 @@
+using System.Text.Json;
 using McpIt.TokenReport;
 
 const string usage = """
 mcp-token-report - MCP tools/list token-cost analyzer
 
 Usage:
-  mcp-token-report <source> [--markdown] [--budget N] [--snapshot FILE]
-                   [--baseline FILE [--max-increase N] [--fail-on-schema-change]]
+  mcp-token-report <source> [--markdown | --json] [--budget N] [--snapshot FILE]
+                   [--baseline FILE [--max-increase N] [--fail-on-schema-change] [--fail-on-breaking-change]]
 
 <source> is a tools/list JSON file or a running MCP server URL (e.g. http://localhost:5199/mcp).
 
 Options:
   --markdown               Render the report and comparison as Markdown.
+  --json                   Render the report or comparison as JSON.
   --budget N               Fail when the current total exceeds N tokens.
   --snapshot FILE          Save the current inventory after all checks pass.
                            Use a different path from the source and baseline.
   --baseline FILE          Compare against a saved inventory.
   --max-increase N         Fail if total tokens increase by more than N (requires --baseline).
   --fail-on-schema-change  Fail on schema changes (requires --baseline).
+  --fail-on-breaking-change  Fail on incompatible contracts (requires --baseline).
 
 Limits are nonnegative integers. Errors and failed checks return exit code 1.
 Token counts are an offline heuristic estimate (no network for tokenizing, ~±20%).
@@ -30,6 +33,8 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
 
 var source = args[0];
 var markdown = false;
+var json = false;
+var failOnBreakingChange = false;
 var failOnSchemaChange = false;
 int? budget = null, maxIncrease = null;
 string? snapshot = null, baseline = null;
@@ -39,6 +44,12 @@ for (var i = 1; i < args.Length; i++)
     var option = args[i];
     switch (option)
     {
+        case "--json":
+            json = true;
+            break;
+        case "--fail-on-breaking-change":
+            failOnBreakingChange = true;
+            break;
         case "--markdown":
             markdown = true;
             break;
@@ -64,6 +75,10 @@ for (var i = 1; i < args.Length; i++)
     }
 }
 
+if (json && markdown)
+    return Error("--json and --markdown are mutually exclusive.");
+if (baseline is null && failOnBreakingChange)
+    return Error("--fail-on-breaking-change requires --baseline FILE.");
 if (baseline is null && (maxIncrease.HasValue || failOnSchemaChange))
     return Error("--max-increase and --fail-on-schema-change require --baseline FILE.");
 
@@ -101,7 +116,12 @@ try
     {
         var changes = ToolComparison.Compare(ReadInventory(baseline), tools, tokenizer);
         currentTokens = changes.CurrentTokens;
-        Console.WriteLine(changes.Render(markdown));
+        Console.WriteLine(json ? changes.RenderJson() : changes.Render(markdown));
+        if (failOnBreakingChange && changes.BreakingChanges.Count > 0)
+        {
+            Error("breaking tool changes detected.");
+            failed = true;
+        }
         if (maxIncrease is int allowed && changes.Delta > allowed)
         {
             Error($"token increase of {changes.Delta} exceeds the limit of {allowed}.");
@@ -121,7 +141,8 @@ try
             InputSchemaJson = ToolSnapshot.Canonicalize(t.InputSchemaJson)
         }), tokenizer);
         currentTokens = report.TotalTokens;
-        Console.WriteLine(markdown ? ReportRenderer.RenderMarkdown(report) : ReportRenderer.RenderText(report));
+        Console.WriteLine(json ? JsonSerializer.Serialize(report, JsonSerializerOptions.Web)
+            : markdown ? ReportRenderer.RenderMarkdown(report) : ReportRenderer.RenderText(report));
     }
 
     if (budget is int cap && currentTokens > cap)

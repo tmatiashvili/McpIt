@@ -6,6 +6,29 @@ public class ToolComparisonTests
     private static readonly ToolDescriptor Tool = new("lookup", "Find", "{}");
 
     [Fact]
+    public void Breaking_changes_include_reasons_in_all_formats()
+    {
+        var report = ToolComparison.Compare([Tool], [], Tokenizer);
+        var finding = Assert.Single(report.BreakingChanges);
+        Assert.Contains(finding.Reason, report.Render(false));
+        Assert.Contains("### Breaking changes", report.Render(true));
+        using var document = System.Text.Json.JsonDocument.Parse(report.RenderJson());
+        var entry = document.RootElement.GetProperty("breakingChanges")[0];
+        Assert.Equal(Tool.Name, entry.GetProperty("tool").GetString());
+        Assert.Equal(finding.Reason, entry.GetProperty("reason").GetString());
+        Assert.Equal(finding.Path, entry.GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public void Added_tools_only_trigger_the_strict_schema_gate()
+    {
+        var report = ToolComparison.Compare([], [Tool], Tokenizer);
+        Assert.True(report.HasSchemaChanges);
+        Assert.Empty(report.BreakingChanges);
+        Assert.DoesNotContain("Breaking changes", report.Render(true));
+    }
+
+    [Fact]
     public void Added_and_removed_tools_contribute_signed_costs_in_name_order()
     {
         var report = ToolComparison.Compare([Tool], [new("add", "Add an item", "{}")], Tokenizer);

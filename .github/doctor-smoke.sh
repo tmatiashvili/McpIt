@@ -10,6 +10,24 @@ cli="$work/tools/mcpit"
 "$cli" doctor samples/SampleApi/SampleApi.csproj --json > "$work/report.json"
 grep -q '"passed": true' "$work/report.json"
 
+"$cli" catalog export --project samples/SampleApi --output "$work/catalog.json"
+"$cli" catalog export --project samples/SampleApi/SampleApi.csproj > "$work/copy.json"
+python3 - "$work/catalog.json" "$work/copy.json" <<'PYTHON'
+import json, sys
+catalog, copy = (json.load(open(path)) for path in sys.argv[1:])
+assert catalog == copy
+tools = {t["name"]: t for t in catalog["tools"]}
+assert tools["cancelOrder"]["requiredScope"] == "orders:write"
+assert tools["getOrder"]["estimatedTokens"] > 0
+assert "getThing" in tools
+PYTHON
+"$cli" catalog diff "$work/catalog.json" "$work/copy.json" --fail-on-breaking-change
+echo '{"tools":[]}' > "$work/empty.json"
+code=0
+"$cli" catalog diff "$work/catalog.json" "$work/empty.json" --fail-on-breaking-change --json > "$work/diff.json" || code=$?
+test "$code" = 1
+grep -q '"breakingChanges":\[{' "$work/diff.json"
+
 mkdir "$work/app"
 echo '<Project Sdk="Microsoft.NET.Sdk.Web"/>' > "$work/app/App.csproj"
 cd "$work/app"

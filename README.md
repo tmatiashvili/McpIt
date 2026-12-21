@@ -465,7 +465,7 @@ Run the diagnostic tool from a checkout with the .NET 10 SDK. It can inspect pro
 dotnet run --project src/McpIt.Tool -- doctor samples/SampleApi
 ```
 
-Once the `McpIt.Tool` package is released, install it with `dotnet tool install -g McpIt.Tool`. In a directory containing one C# project, run `mcpit doctor` or pass the project path explicitly.
+Install [`McpIt.Tool`](https://www.nuget.org/packages/McpIt.Tool) with `dotnet tool install -g McpIt.Tool`. In a directory containing one C# project, run `mcpit doctor` or pass the project path explicitly.
 
 ```bash
 mcpit doctor src/Orders/Orders.csproj

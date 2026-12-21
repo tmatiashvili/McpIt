@@ -24,6 +24,7 @@ jobs:
       - run: dotnet test McpIt.slnx -c Release --no-build --verbosity normal
       - run: bash .github/token-report-smoke.sh
       - run: bash .github/doctor-smoke.sh
+      - run: node --test tests/Playground/client.test.cjs
 
   aot-smoke:
     # Full native AOT publish of benchmarks/McpIt.AotCheck; fails on any McpIt-origin

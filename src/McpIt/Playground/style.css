@@ -1,0 +1,66 @@
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+:root { font:15px/1.5 system-ui,sans-serif; color:#1c312c; background:#f5f7f6; --line:#dce4e0; --muted:#526862; --green:#086749; --mono:ui-monospace,Consolas,monospace }
+body,h1,h2,h3,p,pre { margin:0 }
+button,input,textarea,select { font:inherit; color:inherit; border:1px solid #bbc9c4; background:white; border-radius:7px; padding:9px 12px; min-width:0 }
+button,summary { cursor:pointer; font-weight:600 }
+button:hover { background:#edf5f1 }
+button:disabled { opacity:.55; cursor:default }
+:focus-visible { outline:3px solid #2389bf; outline-offset:2px }
+header,.brand,.row,.actions,.toggle,#hints { display:flex; align-items:center; gap:10px }
+header { padding:14px 26px; color:white; background:#112f29 }
+.brand { font-size:20px; font-weight:750; letter-spacing:-.6px }
+h1 { font-size:16px; font-weight:500; border-left:1px solid #58726b; margin-left:9px; padding-left:18px }
+#status { margin-left:auto; font-size:13px; color:#c4f4dc }
+#status::before { content:""; background:currentColor; width:7px; height:7px; display:inline-block; margin-right:8px; border-radius:50% }
+#status[data-state=error] { color:#ffbdad }
+#refresh { display:grid; place-items:center; background:transparent; border-color:#54716a; padding:8px }
+#refresh:hover { background:#25473e }
+main { display:grid; grid-template-columns:clamp(240px,22vw,330px) minmax(0,1fr); min-height:calc(100vh - 64px) }
+aside { background:white; border-right:1px solid var(--line); padding:26px 18px }
+aside h2,h3 { font-size:16px }
+#count,#hints span { font:600 12px/1.5 system-ui; border-radius:5px; background:#e8f2ee; color:#265d4c; padding:3px 8px }
+#search { width:100%; margin:16px 0 }
+#tools { display:grid; gap:3px; overflow:auto; max-height:calc(100vh - 210px); padding:4px }
+.tool { font:14px/1.5 var(--mono); text-align:left; border:none; overflow-wrap:anywhere; padding:11px }
+.tool[aria-pressed=true] { color:#07563e; background:#dff4e9; box-shadow:inset 3px 0 #119669; font-weight:650 }
+.content { padding:clamp(20px,3vw,46px); min-width:0 }
+.row { justify-content:space-between; flex-wrap:wrap }
+#name { font:650 clamp(20px,2vw,29px)/1.3 var(--mono); letter-spacing:-1px; overflow-wrap:anywhere }
+#hints { flex-wrap:wrap; gap:6px }
+#description,#empty { color:var(--muted); margin:10px 0 26px; max-width:80ch; overflow-wrap:anywhere }
+#message:not(:empty) { border-left:3px solid #bd4229; padding:12px; background:#fff0e9; color:#8e2814; margin-bottom:18px; overflow-wrap:anywhere }
+.panels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px }
+.card { background:white; border:1px solid var(--line); border-radius:12px; display:flex; flex-direction:column; min-width:0; overflow:hidden; min-height:320px }
+.bar { border-bottom:1px solid var(--line); min-height:60px; padding:12px 20px }
+.toggle,#timing,summary { font-size:13px; color:var(--muted) }
+.toggle { gap:5px; cursor:pointer }
+input[type=checkbox] { accent-color:var(--green); width:16px; height:16px }
+.inputs,.actions { padding:20px }
+.inputs { flex:0 }
+.actions { padding-top:0 }
+#hints .destructive { color:#932c13; background:#ffede5 }
+.field { display:grid; gap:7px; margin-bottom:18px; overflow-wrap:anywhere }
+.field label { font-weight:600 }
+.field small { color:var(--muted) }
+.field :is(input:not([type=checkbox]),select,textarea),textarea { width:100% }
+textarea,pre { font:13px/1.65 var(--mono) }
+textarea { resize:vertical }
+details { margin-top:18px }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:60vh; padding:16px 0 }
+#run { background:var(--green); border:none; color:white; padding:12px 18px }
+#run:hover { background:#054e38 }
+#copy { font-size:13px; padding:5px 12px }
+#timing { margin-left:auto }
+#result { padding:20px; background:#142d29; color:#d6f6e5; flex:1; outline-offset:-4px }
+#result:empty::before { content:"Run a tool to see its response."; color:#adcbc1 }
+@media(max-width:1000px) { .panels { grid-template-columns:minmax(0,1fr) } }
+@media(max-width:680px) {
+  header { flex-wrap:wrap; padding:12px 16px }
+  h1 { font-size:14px; padding-left:10px; margin:0 }
+  main { display:block }
+  aside { padding:16px; border-right:0; border-bottom:1px solid var(--line) }
+  #search { margin:8px 0 }
+  #tools { max-height:155px }
+  .content { padding:18px 14px }
+}

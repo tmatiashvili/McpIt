@@ -51,6 +51,8 @@ app.MapControllers();
 
 // MCP lives at /mcp (NOT the root), so it doesn't collide with the API/Swagger.
 app.MapMcp("/mcp");
+if (app.Environment.IsDevelopment())
+    app.MapMcpPlayground();
 
 // TOOL-MANIFEST INTEGRITY HASH (Phase 2 / D3).
 // McpManifestGenerator emits McpIt.Generated.McpItManifest at compile time with:

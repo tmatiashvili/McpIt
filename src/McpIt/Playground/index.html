@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tool playground · McpIt</title>
+<style nonce="{{NONCE}}">{{STYLE}}</style>
+</head>
+<body data-endpoint="{{ENDPOINT}}">
+<header>
+  <div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="8" fill="#a9f1c6"/><path d="M7 21V9l8 8 8-8v12" fill="none" stroke="#123d32" stroke-width="3" stroke-linejoin="round"/></svg>McpIt</div>
+  <h1>Tool playground</h1>
+  <span id="status" role="status">Connecting…</span>
+  <button id="refresh" aria-label="Refresh tools" title="Refresh tools"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17 10a7 7 0 1 1-2-5l2 2m-5 0h5V2"/></svg></button>
+</header>
+<main>
+  <aside>
+    <div class="row"><h2>Tools <span id="count"></span></h2></div>
+    <input id="search" type="search" placeholder="Filter tools…" aria-label="Filter tools">
+    <nav id="tools" aria-label="Available tools"></nav>
+  </aside>
+  <div class="content">
+    <p id="message" role="alert"></p>
+    <p id="empty">Select a tool to inspect its schema and run it.</p>
+    <section id="workspace" hidden aria-labelledby="name">
+      <div class="row title"><h2 id="name"></h2><div id="hints"></div></div>
+      <p id="description"></p>
+      <div class="panels">
+        <section class="card">
+          <div class="row bar"><h3>Arguments</h3><label class="toggle"><input type="checkbox" id="raw"> Raw JSON</label></div>
+          <div class="inputs">
+            <div id="fields"></div>
+            <textarea id="arguments" aria-label="Arguments JSON" rows="10" spellcheck="false" hidden></textarea>
+            <details><summary>View schema</summary><pre id="schema"></pre></details>
+          </div>
+          <div class="actions"><button id="run">▷ &nbsp; Run tool</button><button id="cancel" hidden>Cancel</button></div>
+        </section>
+        <section class="card output">
+          <div class="row bar"><h3>Response</h3><span id="timing" role="status"></span><button id="copy">Copy</button></div>
+          <pre id="result" tabindex="0" aria-label="Tool response" aria-live="polite"></pre>
+        </section>
+      </div>
+    </section>
+  </div>
+</main>
+<script nonce="{{NONCE}}">{{CLIENT}}</script>
+<script nonce="{{NONCE}}">{{APP}}</script>
+</body>
+</html>

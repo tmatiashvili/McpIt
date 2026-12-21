@@ -3,6 +3,12 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Opt into a self-contained browser playground with `app.MapMcpPlayground()`. Browse live tools, inspect schemas, edit arguments, and run calls against a same-origin MCP endpoint.
+
 ## [2.2.0] - 2026-12-21
 
 ### Added

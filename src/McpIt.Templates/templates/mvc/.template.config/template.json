@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Tornike Matiashvili",
+  "classifications": ["Web", "Web API", "MCP", "McpIt"],
+  "identity": "McpIt.Templates.Mvc.CSharp",
+  "name": "McpIt Web API with controllers",
+  "description": "Expose an ASP.NET Core controller action as an MCP tool and test it in a local playground.",
+  "shortName": "mcpit-mvc",
+  "sourceName": "McpItMvcApi",
+  "preferNameDirectory": true,
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
+  "symbols": {
+    "framework": {
+      "type": "parameter",
+      "datatype": "choice",
+      "description": "Target framework for the project.",
+      "defaultValue": "net10.0",
+      "replaces": "net10.0",
+      "choices": [
+        { "choice": "net10.0", "description": ".NET 10" },
+        { "choice": "net9.0", "description": ".NET 9" },
+        { "choice": "net8.0", "description": ".NET 8" }
+      ]
+    }
+  },
+  "primaryOutputs": [
+    { "path": "McpItMvcApi.csproj" }
+  ]
+}

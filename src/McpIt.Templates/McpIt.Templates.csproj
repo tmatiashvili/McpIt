@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageType>Template</PackageType>
+    <Title>McpIt project templates</Title>
+    <Description>ASP.NET Core Minimal API and controller project templates with working MCP tools.</Description>
+    <PackageTags>dotnet-new;templates;aspnetcore;mcp;mcpit</PackageTags>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="templates/**/*" Exclude="templates/**/*.csproj;templates/**/bin/**;templates/**/obj/**;templates/**/.DS_Store"
+             Pack="true" PackagePath="content/" />
+    <TemplateProject Include="templates/*/*.csproj" />
+  </ItemGroup>
+
+  <!-- Keep the checked-in examples runnable and pin generated apps to the release being packed. -->
+  <Target Name="PrepareTemplateProjects" BeforeTargets="_GetPackageFiles">
+    <Copy SourceFiles="@(TemplateProject)"
+          DestinationFiles="@(TemplateProject->'$(IntermediateOutputPath)templates/%(RecursiveDir)%(Filename).csproj')" />
+    <XmlPoke XmlInputPath="$(IntermediateOutputPath)templates/%(TemplateProject.RecursiveDir)%(TemplateProject.Filename).csproj"
+             Query="/Project/ItemGroup/PackageReference[@Include='McpIt']/@Version" Value="$(Version)" />
+    <ItemGroup>
+      <Content Include="$(IntermediateOutputPath)templates/%(TemplateProject.RecursiveDir)%(TemplateProject.Filename).csproj"
+               Pack="true" PackagePath="content/%(TemplateProject.RecursiveDir)" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -3,6 +3,12 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `McpIt.Templates` provides `dotnet new mcpit-api` and `dotnet new mcpit-mvc` for ASP.NET Core projects targeting .NET 8, 9 or 10.
+
 ## [2.4.0] - 2026-12-21
 
 ### Added

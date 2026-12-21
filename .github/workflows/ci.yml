@@ -53,9 +53,23 @@ jobs:
             10.0.x
       - run: bash .github/package-smoke.sh ${{ matrix.sdk }}
 
+  template-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and exercise packaged project templates
+        run: |
+          for project in McpIt.Abstractions McpIt McpIt.Templates; do
+            dotnet pack "src/$project" -c Release -o artifacts -p:Version=2.4.0-smoke.${{ github.run_id }}
+          done
+          bash .github/templates-smoke.sh artifacts
+
   publish:
     # Runs only when you push a version tag like v1.0.0, and only after tests pass.
-    needs: [build-test, aot-smoke, package-smoke]
+    needs: [build-test, aot-smoke, package-smoke, template-smoke]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -88,6 +102,7 @@ jobs:
         run: |
           dotnet pack src/McpIt.Abstractions     -c Release -o artifacts -p:Version=$V
           dotnet pack src/McpIt                   -c Release -o artifacts -p:Version=$V
+          dotnet pack src/McpIt.Templates        -c Release -o artifacts -p:Version=$V
           dotnet pack src/McpIt.Tool             -c Release -o artifacts -p:Version=$V
           dotnet pack src/McpIt.TokenReport.Tool -c Release -o artifacts -p:Version=$V
 

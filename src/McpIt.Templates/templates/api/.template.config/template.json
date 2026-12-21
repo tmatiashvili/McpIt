@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Tornike Matiashvili",
+  "classifications": [ "Web", "Web API", "MCP", "McpIt" ],
+  "identity": "McpIt.Templates.Api.CSharp",
+  "name": "McpIt ASP.NET Core API",
+  "description": "A minimal ASP.NET Core API with a generated MCP tool and a local development playground.",
+  "shortName": "mcpit-api",
+  "sourceName": "McpItApi",
+  "preferNameDirectory": true,
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
+  "symbols": {
+    "framework": {
+      "type": "parameter",
+      "datatype": "choice",
+      "description": "Target framework for the generated API.",
+      "defaultValue": "net10.0",
+      "replaces": "net10.0",
+      "choices": [
+        { "choice": "net8.0", "description": ".NET 8" },
+        { "choice": "net9.0", "description": ".NET 9" },
+        { "choice": "net10.0", "description": ".NET 10" }
+      ]
+    }
+  },
+  "primaryOutputs": [
+    { "path": "McpItApi.csproj" }
+  ]
+}

@@ -3,6 +3,13 @@
 All notable changes to McpIt are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- OpenTelemetry metrics for endpoint calls, tool searches, latency and result counts. Search spans and endpoint outcomes use the existing McpIt activity source.
+- Set `McpEndpointsOptions.IncludeTracePath` to `false` to omit route values from endpoint spans.
+
 ## [2.3.0] - 2026-12-21
 
 ### Added

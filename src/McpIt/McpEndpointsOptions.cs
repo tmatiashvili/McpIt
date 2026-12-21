@@ -14,6 +14,13 @@ public sealed class McpEndpointsOptions
     public const string HttpClientName = nameof(IMcpEndpointInvoker);
 
     /// <summary>
+    /// Include the resolved URL path on McpIt endpoint spans (default true).
+    /// Disable when route values may contain sensitive identifiers. This setting
+    /// does not affect separate HTTP client or ASP.NET Core instrumentation.
+    /// </summary>
+    public bool IncludeTracePath { get; set; } = true;
+
+    /// <summary>
     /// How long a loopback call may take before it fails. <c>null</c> (the default) keeps
     /// <see cref="System.Net.Http.HttpClient.Timeout"/>'s 100 seconds. Must be positive or
     /// <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>; <c>AddMcpEndpoints</c> throws
